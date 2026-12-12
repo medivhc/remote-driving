@@ -1,0 +1,9 @@
+[package]
+name = "simulator"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+protocol.workspace = true
+media.workspace = true
+

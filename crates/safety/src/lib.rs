@@ -1,0 +1,255 @@
+//! Vehicle-authoritative safety. All times are from one vehicle monotonic clock.
+use protocol::*;
+use std::collections::VecDeque;
+pub const DECEL: f32 = 3.0;
+pub const MAX_MPS: f32 = 20.0 / 3.6;
+
+pub fn safe_speed(distance: f32, age_ms: u64) -> f32 {
+    // Solve v*t + v²/(2*a) <= clearance - 2 metres.
+    let at = DECEL * (1.25 + age_ms as f32 / 1000.);
+    ((at * at + 2. * DECEL * (distance - 2.).max(0.)).sqrt() - at).clamp(0., MAX_MPS)
+}
+#[derive(Default)]
+pub struct Guard {
+    pub mode: Mode,
+    pub lease: Option<u64>,
+    last_seq: u64,
+    last_cmd: u64,
+    last_capture: Option<u64>,
+    frames: [VecDeque<(u64, u64)>; 4],
+    ticks: VecDeque<u64>,
+    input: Input,
+    pub limit: f32,
+}
+impl Guard {
+    pub fn grant(&mut self, lease: u64, now: u64) -> bool {
+        if lease == 0 || self.mode != Mode::Monitor {
+            return false;
+        }
+        self.mode = Mode::Armed;
+        self.lease = Some(lease);
+        self.last_cmd = now;
+        self.last_seq = 0;
+        self.last_capture = None;
+        true
+    }
+    pub fn seen_tick(&mut self, ms: u64) {
+        self.ticks.push_back(ms);
+        self.ticks.truncate_front(24);
+    }
+    pub fn frame(&mut self, cam: u8, id: u64, ms: u64) {
+        if let Some(q) = self.frames.get_mut(cam as usize) {
+            q.push_back((id, ms));
+            q.truncate_front(32);
+        }
+    }
+    pub fn disconnected(&mut self) {
+        self.stop(false);
+        self.ticks.clear();
+        self.frames.iter_mut().for_each(|f| f.clear());
+    }
+    pub fn stop(&mut self, emergency: bool) {
+        if emergency {
+            self.mode = Mode::Emergency
+        } else if self.lease.is_some() && self.mode != Mode::Emergency {
+            self.mode = Mode::Stopping
+        }
+        self.lease = None;
+        self.input = Input::default();
+        self.limit = 0.;
+    }
+    pub fn reset(&mut self, speed: f32) {
+        if speed <= 0.001 && matches!(self.mode, Mode::Emergency | Mode::Stopping) {
+            self.mode = Mode::Monitor;
+            self.last_capture = None;
+        }
+    }
+    pub fn age(&self, now: u64) -> u64 {
+        self.last_capture
+            .map_or(u16::MAX as u64, |ms| now.saturating_sub(ms))
+    }
+    pub fn command(&mut self, c: Command, now: u64, speed: f32, reverse: bool) -> bool {
+        if self.lease != Some(c.lease)
+            || c.seq <= self.last_seq
+            || !c.input.valid()
+            || c.echo_ms > now
+            || now - c.echo_ms > COMMAND_TTL
+            || !self.ticks.contains(&c.echo_ms)
+        {
+            return false;
+        }
+        if now.saturating_sub(self.last_cmd) >= WATCHDOG_MS || !c.input.enabled {
+            self.stop(false);
+            return false;
+        }
+        if c.input.reverse != reverse && speed > 0.001 {
+            self.stop(false);
+            return false;
+        }
+        if c.camera != u8::from(c.input.reverse) {
+            return false;
+        }
+        let Some(&(_, capture)) = self.frames[c.camera as usize]
+            .iter()
+            .find(|(id, _)| *id == c.frame)
+        else {
+            return false;
+        };
+        if now.saturating_sub(capture) >= FRAME_MAX_MS {
+            self.stop(false);
+            return false;
+        }
+        self.last_capture = Some(capture);
+        self.last_cmd = now;
+        self.last_seq = c.seq;
+        self.input = c.input;
+        if self.mode == Mode::Armed {
+            self.mode = Mode::Driving;
+        }
+        true
+    }
+    /// Called every 10 ms, including during reconnect and renderer failure.
+    pub fn step(&mut self, now: u64, tier: u8, distance: f32, reverse: bool) -> Input {
+        let age = self.age(now);
+        if self.lease.is_some()
+            && (now.saturating_sub(self.last_cmd) >= WATCHDOG_MS
+                || tier < 2
+                || (self.last_capture.is_some() && age >= FRAME_MAX_MS))
+        {
+            self.stop(false)
+        }
+        if !matches!(self.mode, Mode::Driving | Mode::Limited) {
+            self.limit = 0.;
+            return Input {
+                brake: 1000,
+                reverse,
+                ..Default::default()
+            };
+        }
+        let cap = if age > FRAME_SLOW_MS || tier == 2 {
+            5. / 3.6
+        } else if tier == 3 {
+            12. / 3.6
+        } else {
+            MAX_MPS
+        };
+        self.limit = cap.min(safe_speed(distance, age));
+        self.mode = if self.limit < MAX_MPS {
+            Mode::Limited
+        } else {
+            Mode::Driving
+        };
+        if self.limit <= 0.01 {
+            self.stop(false);
+            return Input {
+                brake: 1000,
+                reverse,
+                ..Default::default()
+            };
+        }
+        self.input
+    }
+}
+trait KeepRecent {
+    fn truncate_front(&mut self, n: usize);
+}
+impl<T> KeepRecent for VecDeque<T> {
+    fn truncate_front(&mut self, n: usize) {
+        while self.len() > n {
+            self.pop_front();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn driving() -> (Guard, Command) {
+        let mut g = Guard::default();
+        assert!(g.grant(9, 50));
+        g.frame(0, 5, 50);
+        g.seen_tick(70);
+        let c = Command {
+            lease: 9,
+            seq: 1,
+            echo_ms: 70,
+            frame: 5,
+            camera: 0,
+            input: Input {
+                enabled: true,
+                throttle: 800,
+                ..Default::default()
+            },
+        };
+        assert!(g.command(c, 100, 0., false));
+        (g, c)
+    }
+    #[test]
+    fn stale_duplicate_and_forged() {
+        let (mut g, c) = driving();
+        for cmd in [
+            c,
+            Command {
+                seq: 2,
+                lease: 10,
+                ..c
+            },
+            Command {
+                seq: 3,
+                echo_ms: 91,
+                ..c
+            },
+            Command {
+                seq: 5,
+                frame: 0,
+                ..c
+            },
+        ] {
+            assert!(!g.command(cmd, 110, 0., false))
+        }
+        assert!(!g.command(Command { seq: 7, ..c }, 271, 0., false));
+        g.step(350, 4, 100., false);
+        assert_eq!(g.mode, Mode::Stopping);
+        assert!(!g.grant(1, 360));
+        g.reset(1.);
+        assert_eq!(g.mode, Mode::Stopping)
+    }
+    #[test]
+    fn frozen_video_even_when_control_is_alive() {
+        let (mut g, c) = driving();
+        g.seen_tick(290);
+        assert!(g.command(
+            Command {
+                seq: 2,
+                echo_ms: 290,
+                ..c
+            },
+            310,
+            2.,
+            false
+        ));
+        g.step(310, 4, 100., false);
+        assert_eq!(g.mode, Mode::Limited);
+        assert!(g.limit <= 5. / 3.6);
+        g.step(400, 4, 100., false);
+        assert_eq!(g.mode, Mode::Stopping)
+    }
+    #[test]
+    fn emergency_survives_disconnect() {
+        let (mut g, _) = driving();
+        g.stop(true);
+        g.disconnected();
+        g.reset(1.);
+        assert_eq!(g.mode, Mode::Emergency);
+        g.reset(0.);
+        assert_eq!(g.mode, Mode::Monitor);
+    }
+    #[test]
+    fn distance_and_network() {
+        assert!(safe_speed(15.3, 200) >= MAX_MPS - 0.01);
+        assert_eq!(safe_speed(2., 0), 0.);
+        let (mut g, _) = driving();
+        g.step(150, 1, 80., false);
+        assert_eq!(g.mode, Mode::Stopping);
+    }
+}

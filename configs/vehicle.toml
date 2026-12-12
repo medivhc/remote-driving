@@ -1,0 +1,9 @@
+address = "127.0.0.1:5443"
+server_name = "relay.local"
+car = "sim-01"
+name = "vehicle"
+metrics = "127.0.0.1:9511"
+ca = "certs/ca.pem"
+certificate = "certs/vehicle.pem"
+key = "certs/vehicle.key"
+bandwidth_kbps = 6000

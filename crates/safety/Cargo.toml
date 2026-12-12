@@ -1,0 +1,8 @@
+[package]
+name = "safety"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+protocol.workspace = true
+

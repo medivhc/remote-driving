@@ -1,0 +1,8 @@
+[package]
+name = "network"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+protocol.workspace = true
+
