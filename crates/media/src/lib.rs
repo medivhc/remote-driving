@@ -297,6 +297,29 @@ mod tests {
         assert_eq!(q.skipped, 2);
     }
     #[test]
+    fn keyframe_can_span_multiple_reorder_windows() {
+        let mut q = Reorder::default();
+        let data = vec![3; CHUNK * 10];
+        let pieces = split(
+            Header {
+                frame: 33,
+                key: true,
+                ..Default::default()
+            },
+            &data,
+            &mut 0,
+        )
+        .unwrap();
+        for (i, p) in pieces.iter().enumerate() {
+            let now = i as u64 * 8;
+            q.push(Header::read(p).unwrap(), p, now);
+            if i != 9 {
+                assert!(q.next(now, 20).is_none())
+            }
+        }
+        assert_eq!(q.next(73, 20).unwrap().1, data);
+    }
+    #[test]
     fn real_roundtrip() {
         let mut enc = H264::new(500, 20).unwrap();
         let mut dec = Player::new().unwrap();

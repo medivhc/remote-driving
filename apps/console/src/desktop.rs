@@ -90,7 +90,7 @@ pub struct Hud {
     waiting: bool,
 }
 impl Hud {
-    pub fn from_board(b: &Board) -> Self {
+    pub fn from_board(b: &Board, next: &[Option<Header>; 4]) -> Self {
         let now = b.now();
         Self {
             live: b.live(),
@@ -100,13 +100,14 @@ impl Hud {
             rate: b.rate,
             loss: b.loss.max(b.status.loss_permille),
             rtt: b.rtt,
-            age: b.age(b.shown[b.view].capture),
+            age: b.age(next[b.view].map_or(b.shown[b.view].capture, |h| h.capture_ms)),
             owns: b.lease != 0,
             enabled: b.input.enabled,
             busy: b.busy_until > now,
             waiting: b.stop,
             stale: std::array::from_fn(|i| {
-                b.shown[i].id == 0 || now.saturating_sub(b.shown[i].at) > 350
+                next[i].is_none()
+                    && (b.shown[i].id == 0 || now.saturating_sub(b.shown[i].at) > FRAME_MAX_MS)
             }),
         }
     }

@@ -47,12 +47,14 @@ fn physics(state: Shared) {
             let mode = s.guard.mode;
             if mode != previous {
                 let age = s.guard.age(now);
+                let command_age_ms = s.guard.command_age(now);
                 let v = s.car.speed;
                 drop(s);
                 info!(
                     ?mode,
                     ms = now,
                     view_ms = age,
+                    command_age_ms,
                     speed_mps = v,
                     "safety transition"
                 );

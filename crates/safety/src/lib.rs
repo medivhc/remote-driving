@@ -64,6 +64,9 @@ impl Guard {
             self.last_capture = None;
         }
     }
+    pub fn command_age(&self, now: u64) -> u64 {
+        now.saturating_sub(self.last_cmd)
+    }
     pub fn age(&self, now: u64) -> u64 {
         self.last_capture
             .map_or(u16::MAX as u64, |ms| now.saturating_sub(ms))
@@ -233,6 +236,50 @@ mod tests {
         assert!(g.limit <= 5. / 3.6);
         g.step(400, 4, 100., false);
         assert_eq!(g.mode, Mode::Stopping)
+    }
+    #[test]
+    fn watchdog_stops_on_deadline_and_never_reengages() {
+        let (mut g, c) = driving();
+        assert!(g.step(349, 4, 100., false).enabled);
+        assert_eq!(g.step(350, 4, 100., false).brake, 1000);
+        assert!(g.lease.is_none());
+        g.seen_tick(350);
+        assert!(!g.command(
+            Command {
+                seq: 2,
+                echo_ms: 350,
+                ..c
+            },
+            351,
+            0.,
+            false
+        ));
+        assert!(!g.grant(11, 352));
+        g.reset(0.);
+        assert!(g.grant(11, 353));
+        assert!(!g.command(
+            Command {
+                seq: 3,
+                echo_ms: 350,
+                ..c
+            },
+            354,
+            0.,
+            false
+        ));
+    }
+    #[test]
+    fn cannot_shift_while_rolling_or_apply_input_without_enable() {
+        for reverse in [true, false] {
+            let (mut g, c) = driving();
+            let input = Input {
+                reverse,
+                enabled: reverse,
+                ..Default::default()
+            };
+            assert!(!g.command(Command { input, seq: 2, ..c }, 101, 1., false));
+            assert_eq!(g.mode, Mode::Stopping);
+        }
     }
     #[test]
     fn emergency_survives_disconnect() {

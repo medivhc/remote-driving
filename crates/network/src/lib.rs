@@ -143,6 +143,20 @@ mod tests {
         assert_eq!(plan(3000, 51).parity, 2);
     }
     #[test]
+    fn single_keyframe_burst_does_not_lower_tier() {
+        let mut c = Controller::new(6000);
+        let congested = Feedback {
+            queue_ms: 80,
+            ..Default::default()
+        };
+        c.update(200, congested, 0, 65);
+        assert_eq!(c.current().tier, 4);
+        c.update(400, Feedback::default(), 0, 50);
+        c.update(600, congested, 0, 65);
+        c.update(800, congested, 0, 65);
+        assert_eq!(c.current().tier, 3);
+    }
+    #[test]
     fn down_fast_then_recover() {
         let mut c = Controller::new(6000);
         c.update(200, Feedback::default(), 80, 80);

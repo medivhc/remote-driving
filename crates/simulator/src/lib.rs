@@ -115,9 +115,10 @@ impl CameraSource for Car {
                 let ax = xx.abs();
                 let stripe = (zz + 300.) as i32 % 7;
                 let road = if ax < 5.1 {
-                    if (ax - 4.88).abs() < 0.09 || ((ax - 2.55).abs() < 0.065 && stripe < 4) {
-                        WHITE
-                    } else if (zz - 105.).abs() < 1.8 && ((xx + 9.) * 2.) as i32 % 2 == 0 {
+                    if (ax - 4.88).abs() < 0.09
+                        || ((ax - 2.55).abs() < 0.065 && stripe < 4)
+                        || ((zz - 105.).abs() < 1.8 && ((xx + 9.) * 2.) as i32 % 2 == 0)
+                    {
                         WHITE
                     } else if (zz - 100.).abs() < 0.14 {
                         YELLOW

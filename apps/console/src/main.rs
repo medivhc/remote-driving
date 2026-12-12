@@ -94,11 +94,12 @@ impl Board {
         self.view = 0;
     }
     fn request(&mut self, action: Action) {
+        if matches!(action, Action::Stop) {
+            self.stop = true;
+            self.actions.clear();
+        }
         if self.actions.len() < 8 {
             self.actions.push_back(action)
-        }
-        if matches!(action, Action::Stop) {
-            self.stop = true
         }
     }
     fn age(&self, cap: u64) -> u32 {
@@ -208,16 +209,19 @@ async fn main() -> Result<()> {
         if options.seconds > 0 && now >= options.seconds * 1000 {
             break;
         }
-        if let Some(ui) = ui.as_mut() {
-            if !ui.poll(&mut b, options.demo) {
-                break;
-            }
+        if let Some(ui) = ui.as_mut()
+            && !ui.poll(&mut b, options.demo)
+        {
+            break;
         }
         if options.demo {
             // Opt-in automation for the simulated test car. Never acquire twice.
             if !acquired
                 && b.live()
                 && b.shown[0].id != 0
+                && b.age(b.shown[0].capture) < 180
+                && b.frames[0] >= 3
+                && b.status.tier >= 2
                 && b.status.mode != Mode::Emergency
                 && now > 650
             {
@@ -258,7 +262,7 @@ async fn main() -> Result<()> {
             std::mem::take(&mut b.pending)
         };
         let headers = std::array::from_fn(|i| pics[i].as_ref().map(|pic| pic.header));
-        let hud = desktop::Hud::from_board(&b);
+        let hud = desktop::Hud::from_board(&b, &headers);
         drop(b);
         if let Some(ui) = ui.as_mut() {
             let capture = options
@@ -268,7 +272,7 @@ async fn main() -> Result<()> {
             ui.present(cache.as_mut().unwrap(), &hud, pics, capture)?;
             shot |= capture.is_some();
         }
-        if !frozen {
+        if !frozen && hud.live {
             state.lock().unwrap().presented(headers);
         }
         if network.is_finished() {

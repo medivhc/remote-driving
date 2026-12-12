@@ -87,10 +87,10 @@ impl Stream {
         let lost = if self.count == 0 || total < 8 {
             0
         } else {
-            (total.saturating_sub(self.count) * 1000 / total) as u16
+            (total.saturating_sub(self.count).saturating_mul(1000) / total) as u16
         };
         if self.count > 0 {
-            self.first = self.serial + 1
+            self.first = self.serial.saturating_add(1)
         }
         self.count = 0;
         b.loss = lost;
@@ -152,7 +152,7 @@ async fn session(mut link: Link, state: &Shared) -> Result<()> {
                 match p.data{
                     Data::Status(t) if t.tick_ms>b.status.tick_ms=>{
                         if t.mode!=b.status.mode{info!(ms=now,mode=?t.mode,speed_cms=t.speed_cms,"vehicle state")}
-                        if b.lease==0{b.input.reverse=t.reverse;}
+                        if b.lease==0{if t.reverse!=b.status.reverse{b.view=t.reverse as usize;} b.input.reverse=t.reverse;}
                         b.status=t;b.rx=now;
                     }
                     Data::Stopped=>b.stop=false,
@@ -171,7 +171,8 @@ async fn session(mut link: Link, state: &Shared) -> Result<()> {
                 let mut b=state.lock().unwrap();let now=b.now();
                 while let Some(a)=b.actions.pop_front(){
                     match a{
-                        Action::Acquire if b.live()&&b.lease==0&&b.input.enabled&&b.status.tier>=2
+                        Action::Acquire if b.live()&&b.lease==0&&b.input.enabled&&b.status.tier>=2&&!b.stop
+                            &&b.offset.is_some()&&b.age(b.shown[b.input.reverse as usize].capture)<250
                             &&b.shown[b.input.reverse as usize].id!=0&&now.saturating_sub(b.shown[b.input.reverse as usize].at)<250=>{
                             b.view=b.input.reverse as usize;
                             link.send.try_send(Event::Acquire(epoch))?;
