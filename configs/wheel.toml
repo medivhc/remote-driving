@@ -1,0 +1,9 @@
+# Each axis: [axis number, minimum/raw released, center, maximum/raw pressed].
+# To invert a pedal, swap its first and last raw values. Steering uses all three.
+steering = [0, -32768, 0, 32767]
+throttle = [1, 32767, 0, -32768]
+brake = [2, 32767, 0, -32768]
+deadzone = 0.04
+joystick_index = 0
+enable_button = 0
+stop_button = 1

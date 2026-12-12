@@ -1,0 +1,21 @@
+[package]
+name = "console"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tokio.workspace = true
+quinn.workspace = true
+protocol.workspace = true
+transport.workspace = true
+media.workspace = true
+tracing.workspace = true
+sdl2.workspace = true
+fontdue.workspace = true
+serde.workspace = true
+toml.workspace = true
+
+[features]
+bundled = ["sdl2/bundled","sdl2/static-link"]
+
