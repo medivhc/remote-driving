@@ -1,0 +1,23 @@
+address = "127.0.0.1:5443"
+metrics = "127.0.0.1:9510"
+ca = "certs/ca.pem"
+certificate = "certs/relay.pem"
+key = "certs/relay.key"
+
+[[peers]]
+name = "vehicle"
+role = "vehicle"
+car = "sim-01"
+certificate = "certs/vehicle.pem"
+
+[[peers]]
+name = "console"
+role = "console"
+car = "sim-01"
+certificate = "certs/console.pem"
+
+[[peers]]
+name = "observer"
+role = "console"
+car = "sim-01"
+certificate = "certs/observer.pem"

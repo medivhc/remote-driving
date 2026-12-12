@@ -1,0 +1,9 @@
+/target/
+/certs/
+/logs/
+/dist/
+*.pem
+*.key
+*.srl
+*.log
+

@@ -1,0 +1,15 @@
+[package]
+name = "cloud"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tokio.workspace = true
+quinn.workspace = true
+rand.workspace = true
+protocol.workspace = true
+transport.workspace = true
+tracing.workspace = true
+bytes.workspace = true
+

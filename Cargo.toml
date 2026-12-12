@@ -1,0 +1,37 @@
+[workspace]
+resolver = "2"
+members = ["apps/cloud", "crates/protocol", "crates/transport"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+anyhow = "1"
+bytes = "1"
+fontdue = "0.9"
+openh264 = "0.9"
+postcard = { version = "1", default-features = false, features=["use-std"] }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio","rustls-ring"] }
+rand = "0.8"
+reed-solomon-erasure = "6"
+rustls = { version="0.23", default-features=false, features=["ring","std"] }
+rustls-pemfile = "2"
+serde = { version="1", features = ["derive"] }
+sdl2 = "0.39"
+tokio = { version="1", features=["rt-multi-thread","time","macros","net","sync","io-util","signal"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version="0.3", features=["env-filter"] }
+protocol = { path = "crates/protocol" }
+transport = { path = "crates/transport" }
+media = { path = "crates/media" }
+network = { path = "crates/network" }
+safety = { path = "crates/safety" }
+simulator = { path = "crates/simulator" }
+
+[profile.release]
+opt-level = 3
+debug = 0
+strip = true
+
