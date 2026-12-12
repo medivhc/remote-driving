@@ -1,0 +1,45 @@
+listen = "127.0.0.1:5543"
+upstream = "127.0.0.1:5443"
+seed = 101
+
+[[stages]]
+at_ms = 0
+up_kbps = 6000
+rtt_ms = 50
+loss_percent = 0.0
+jitter_ms = 2
+
+[[stages]]
+at_ms = 6500
+up_kbps = 1500
+rtt_ms = 100
+loss_percent = 1.0
+jitter_ms = 5
+
+[[stages]]
+at_ms = 10500
+up_kbps = 1000
+rtt_ms = 140
+loss_percent = 6.0
+jitter_ms = 10
+
+[[stages]]
+at_ms = 15000
+up_kbps = 500
+rtt_ms = 250
+loss_percent = 10.0
+jitter_ms = 15
+
+[[stages]]
+at_ms = 19000
+up_kbps = 500
+rtt_ms = 250
+loss_percent = 0.0
+blackout = true
+
+[[stages]]
+at_ms = 21000
+up_kbps = 6000
+rtt_ms = 50
+loss_percent = 0.0
+

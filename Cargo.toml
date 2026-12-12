@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["apps/*", "crates/*"]
+members = ["apps/*","crates/*","tools/netem"]
 
 [workspace.package]
 version = "0.1.0"
