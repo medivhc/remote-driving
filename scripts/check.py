@@ -117,6 +117,13 @@ def check(label, profile, seconds, *args):
                        and "lease granted" not in vehicle_after_stop, "automatic restart")
             if label == "weak":
                 expect("tier=1" in vehicle and "parity=2" in vehicle, "no downgrade or FEC")
+                samples = [(int(ms), int(n)) for ms, n in
+                           re.findall(r"sample ms=(\d+).*?frames=\[(\d+)", output)]
+                for low, high in [(10500, 14400), (15000, 18400)]:
+                    seen = [n for ms,n in samples if low <= ms <= high]
+                    expect(len(seen) >= 2 and seen[-1] > seen[0],
+                           f"main view stalled between {low} and {high} ms")
+                    print(f"  {low}..{high} ms: {seen[-1]-seen[0]} new primary frames")
                 stage_time = re.search(r"elapsed=(\d+) stage=Stage \{ at_ms: 6500",
                                        (path / "netem.log").read_text())
                 cuts = [int(s) for s in re.findall(r"adapt now=(\d+) tier=[0-3]", vehicle)]

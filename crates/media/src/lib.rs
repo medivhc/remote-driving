@@ -24,7 +24,15 @@ pub struct H264 {
 }
 impl H264 {
     pub fn new(kbps: u32, fps: u32) -> Result<Self> {
+        // Constrain IDR bursts on narrow uplinks; use normal rate control at 720p.
+        let min_qp = match kbps {
+            0..=250 => 42,
+            251..=400 => 34,
+            401..=800 => 31,
+            _ => 0,
+        };
         let config = EncoderConfig::new()
+            .qp(QpRange::new(min_qp, 51))
             .bitrate(BitRate::from_bps(kbps * 1000))
             .max_frame_rate(FrameRate::from_hz(fps as f32))
             .rate_control_mode(RateControlMode::Bitrate)
@@ -104,12 +112,13 @@ pub fn split(mut h: Header, data: &[u8], serial: &mut u64) -> Result<Vec<Bytes>>
     let mut result = Vec::new();
     for (idx, part) in data.chunks(CHUNK * GROUP).enumerate() {
         h.group = idx as u16;
-        let mut shards = part.chunks(CHUNK).map(|b| b.to_vec()).collect::<Vec<_>>();
+        let width = if h.parity == 0 { CHUNK } else { h.fec_width() };
+        let mut shards = part.chunks(width).map(|b| b.to_vec()).collect::<Vec<_>>();
         if h.parity > 0 {
             let n = shards.len();
             shards.resize(n + h.parity as usize, vec![]);
             for buf in &mut shards {
-                buf.resize(CHUNK, 0)
+                buf.resize(width, 0)
             }
             ReedSolomon::new(n, h.parity as usize)?.encode(&mut shards)?;
         }
@@ -245,6 +254,34 @@ impl Reorder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shortened_codes_recover_short_tail_without_mtu_padding() {
+        for size in [1, 64, CHUNK + 1, CHUNK * GROUP - 13, CHUNK * GROUP + 73] {
+            let data = vec![0xcd; size];
+            let p = split(
+                Header {
+                    frame: 1,
+                    key: true,
+                    parity: 2,
+                    ..Default::default()
+                },
+                &data,
+                &mut 0,
+            )
+            .unwrap();
+            if size < CHUNK {
+                assert_eq!(p[0].len(), size + VIDEO_HEADER)
+            }
+            let mut q = Reorder::default();
+            for b in p {
+                let h = Header::read(&b).unwrap();
+                if h.shard != 0 {
+                    q.push(h, &b, 0)
+                }
+            }
+            assert_eq!(q.next(5, 20).unwrap().1, data);
+        }
+    }
     #[test]
     fn recover_two_per_group() {
         let data = (0..CHUNK * 17 + 89)

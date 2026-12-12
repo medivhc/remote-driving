@@ -81,7 +81,8 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
 }
 fn settings() -> Arc<TransportConfig> {
     let mut t = TransportConfig::default();
-    t.keep_alive_interval(Some(Duration::from_millis(500)))
+    t.congestion_controller_factory(Arc::new(quinn::congestion::BbrConfig::default()))
+        .keep_alive_interval(Some(Duration::from_millis(500)))
         .max_idle_timeout(Some(Duration::from_secs(4).try_into().unwrap()))
         .datagram_receive_buffer_size(Some(512 * 1024))
         .datagram_send_buffer_size(64 * 1024)

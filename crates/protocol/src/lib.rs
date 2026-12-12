@@ -193,11 +193,17 @@ impl Header {
             return None;
         }
         let len = if h.parity != 0 {
-            CHUNK
+            h.fec_width()
         } else {
             (h.length as usize - (h.group as usize * GROUP + h.shard as usize) * CHUNK).min(CHUNK)
         };
         (b.len() == VIDEO_HEADER + len).then_some(h)
+    }
+    /// Shorten every shard of the last group equally, including parity.
+    /// A 60-byte delta frame should not require three MTU-sized datagrams.
+    pub fn fec_width(&self) -> usize {
+        let remaining = (self.length as usize).saturating_sub(self.group as usize * GROUP * CHUNK);
+        remaining.min(GROUP * CHUNK).div_ceil(self.count().max(1))
     }
     pub fn count(&self) -> usize {
         (self.length as usize)

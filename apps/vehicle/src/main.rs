@@ -167,6 +167,16 @@ fn video(state: Shared) -> Result<()> {
             }
             serial = next_serial;
             tokens -= size as f64;
+            if key && i == main {
+                tracing::debug!(
+                    ms,
+                    tier = plan.tier,
+                    frame = t.seq,
+                    size,
+                    backlog = 65536 - conn.datagram_send_buffer_space(),
+                    "IDR"
+                );
+            }
             if packets.into_iter().any(|b| conn.send_datagram(b).is_err()) {
                 t.requested = true;
                 continue;

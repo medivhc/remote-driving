@@ -531,7 +531,7 @@ impl Dashboard {
         ];
         for (x, title, value, col) in values {
             self.label(cache, x, 685, 16, MUTED, title)?;
-            self.label(cache, x, 709, 34, col, &value)?;
+            self.label(cache, x, 709, 34, col, if h.live { &value } else { "--" })?;
         }
         let tip = if !h.live {
             "车辆未连接，驾驶不可用"
