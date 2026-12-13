@@ -37,7 +37,7 @@ tbody tr:hover,tr.current{background:#f0f8f7}.bar{background:#e0ecec;height:5px;
 <div class="cards" id="cards"></div>
 <section>
 <h2>场景对照</h2>
-<p>点击场景查看逐秒数据。FPS 包含停帧时间，P95 只统计已提交显示的前视画面。停帧占比按连续 250 ms 没有新画面后的超出时间计算。最长间隔取测试窗口内最差一轮。</p>
+<p>点击场景查看逐秒数据。FPS 包含停帧时间，P95 只统计已提交显示的前视画面，汇总样本不足 10 帧时隐藏。停帧占比按连续 250 ms 没有新画面后的超出时间计算。最长间隔取测试窗口内最差一轮。</p>
 <div class="scroll"><table><thead><tr><th>场景</th><th>主视角 FPS</th><th>P95 / ms</th><th>停帧占比</th><th>最长间隔 / ms</th><th>制动轮数</th><th>最慢恢复 / ms</th><th>复核</th></tr></thead><tbody id="cases"></tbody></table></div>
 <div id="issues"></div>
 </section>
@@ -75,7 +75,7 @@ $("issues").className=failures.length?"warn":"good";
 for(const c of cases){
   const tr=$("cases").insertRow();
   tr.dataset.id=c.case;
-  tr.innerHTML='<td><button>'+esc(c.title)+'</button></td><td><span class="bar"><i style="width:'+Math.min(100,c.fps/30*100)+'%"></i></span>'+fmt(c.fps,2)+'</td><td>'+fmt(c.p95_ms)+'</td><td class="'+(c.freeze_pct>10?'warn':'')+'">'+fmt(c.freeze_pct,1)+'%</td><td>'+fmt(c.gap_ms)+'</td><td>'+c.stops+' / '+c.runs+'</td><td>'+fmt(c.fresh_max_ms)+'</td><td class="'+(c.issues?'warn':'quiet')+'">'+(c.issues?c.issues+' 轮':'—')+'</td>';
+  tr.innerHTML='<td><button>'+esc(c.title)+'</button></td><td><span class="bar"><i style="width:'+Math.min(100,c.fps/30*100)+'%"></i></span>'+fmt(c.fps,2)+'</td><td>'+fmt(c.samples<10?null:c.p95_ms)+'</td><td class="'+(c.freeze_pct>10?'warn':'')+'">'+fmt(c.freeze_pct,1)+'%</td><td>'+fmt(c.gap_ms)+'</td><td>'+c.stops+' / '+c.runs+'</td><td>'+fmt(c.fresh_max_ms)+'</td><td class="'+(c.issues?'warn':'quiet')+'">'+(c.issues?c.issues+' 轮':'—')+'</td>';
   tr.querySelector("button").onclick=()=>{choose(c.case);$("detail").scrollIntoView({behavior:"smooth"})};
   $("scenario").add(new Option(c.title,c.case));
 }
