@@ -57,6 +57,7 @@ tbody tr:hover,tr.current{background:#f0f8f7}.bar{background:#e0ecec;height:5px;
 "use strict";
 const $ = id => document.getElementById(id);
 const {cases,runs,ticks,meta}=JSON.parse($("data").textContent);
+if(meta.replay)document.querySelector("h1").textContent="固定运动回放 · 仅监看，无驾驶权";
 function fmt(x,n=0){return x==null?"—":Number(x).toFixed(n)}
 function esc(x){const node=document.createElement("span");node.textContent=x;return node.innerHTML}
 const count=(k)=>runs.filter(r=>r[k]!=null).length;

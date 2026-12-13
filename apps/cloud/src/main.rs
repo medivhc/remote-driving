@@ -144,16 +144,18 @@ impl Room {
             return;
         }
         if lane == Lane::Video {
-            if self.vehicle != Some(id) || !Header::read(&b).is_some_and(|h| h.epoch == self.epoch)
-            {
+            let Some(h) =
+                Header::read(&b).filter(|h| h.epoch == self.epoch && self.vehicle == Some(id))
+            else {
                 return;
-            }
+            };
             let mut drops = 0;
             for v in self.viewers() {
                 if v.video.as_ref().unwrap().send_datagram(b.clone()).is_err() {
                     drops += 1;
                 }
             }
+            transport::lab::event("relay", h, b.len(), drops);
             self.drops += drops;
             self.media_bytes += b.len() as u64;
             return;

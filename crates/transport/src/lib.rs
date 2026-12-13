@@ -46,6 +46,7 @@ pub fn init(default: &str) -> Result<Config> {
         .with_ansi(false)
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
+    lab::start_events()?;
     let file = std::env::args()
         .nth(1)
         .unwrap_or_else(|| default.to_owned());

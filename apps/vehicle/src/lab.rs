@@ -21,10 +21,12 @@ pub struct Sample {
     online: bool,
     accepted: u64,
     echo: u64,
+    lock_us: u64,
+    step_us: u64,
 }
 
 impl Sample {
-    pub fn snapshot(s: &State, ms: u64) -> Self {
+    pub fn snapshot(s: &State, ms: u64, start: Instant, locked: Instant) -> Self {
         Self {
             ms,
             mode: s.guard.mode,
@@ -38,6 +40,8 @@ impl Sample {
             online: s.epoch != 0,
             accepted: s.accepted,
             echo: s.echo_age,
+            lock_us: (locked - start).as_micros() as u64,
+            step_us: locked.elapsed().as_micros() as u64,
         }
     }
 }
@@ -45,7 +49,7 @@ impl Sample {
 pub fn start(origin: Instant) -> Result<Option<SyncSender<Sample>>> {
     let Some(mut file) = transport::lab::trace(
         origin,
-        "ms,mode,speed_mps,tier,parity,budget_kbps,view_ms,command_ms,lease,online,accepted,echo_ms",
+        "ms,mode,speed_mps,tier,parity,budget_kbps,view_ms,command_ms,lease,online,accepted,echo_ms,lock_us,step_us",
     )?
     else {
         return Ok(None);
@@ -56,7 +60,7 @@ pub fn start(origin: Instant) -> Result<Option<SyncSender<Sample>>> {
         .spawn(move || {
             for s in recv {
                 let row = format!(
-                    "{},{:?},{:.4},{},{},{},{},{},{},{},{},{}\n",
+                    "{},{:?},{:.4},{},{},{},{},{},{},{},{},{},{},{}\n",
                     s.ms,
                     s.mode,
                     s.speed,
@@ -68,7 +72,9 @@ pub fn start(origin: Instant) -> Result<Option<SyncSender<Sample>>> {
                     u8::from(s.lease),
                     u8::from(s.online),
                     s.accepted,
-                    s.echo
+                    s.echo,
+                    s.lock_us,
+                    s.step_us
                 );
                 if let Err(e) = file.write_all(row.as_bytes()) {
                     tracing::error!(?e, "lab trace write failed");
@@ -77,4 +83,25 @@ pub fn start(origin: Instant) -> Result<Option<SyncSender<Sample>>> {
             }
         })?;
     Ok(Some(send))
+}
+
+// Replay the same closed-yard camera poses on a 30 Hz clock. Unaffected
+// by braking, retries or an encoder that skipped an input frame.
+pub fn motion(ms: u64) -> super::Car {
+    let frame = (ms % 40000) * 30 / 1000;
+    super::Car {
+        z: -100. + frame as f32 / 6.,
+        speed: 5.,
+        ..Default::default()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pose_follows_time_not_dropped_frames() {
+        assert_eq!(motion(0).z, motion(33).z);
+        assert_eq!(motion(1000).z - motion(0).z, 5.);
+        assert_eq!(motion(41234).z, motion(1234).z);
+    }
 }

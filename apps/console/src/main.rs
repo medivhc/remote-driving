@@ -117,6 +117,7 @@ impl Board {
                     at: now,
                     capture: h.capture_ms,
                 };
+                transport::lab::event("presented", h, 0, 0);
                 self.frames[i] += 1;
                 if i == usize::from(self.status.reverse) {
                     self.first_main.get_or_insert(now);

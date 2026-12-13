@@ -12,11 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 use tracing::{info, warn};
-use transport::{Config, Link};
+use transport::{Config, Link, lab::event};
 
 struct State {
     origin: Instant,
     car: Car,
+    replay: bool,
     guard: Guard,
     plan: Plan,
     epoch: u64,
@@ -43,13 +44,16 @@ fn physics(state: Shared, mut trace: Option<std::sync::mpsc::SyncSender<lab::Sam
         last = start;
         {
             let mut s = state.lock().unwrap();
+            let locked = Instant::now();
             let (now, tier, car) = (s.now(), s.plan.tier, s.car);
             let input = s.guard.step(now, tier, car.clearance(), car.reverse);
             let limit = s.guard.limit;
             s.car.advance(input, limit, dt);
             let mode = s.guard.mode;
             if let Some(writer) = &trace
-                && writer.try_send(lab::Sample::snapshot(&s, now)).is_err()
+                && writer
+                    .try_send(lab::Sample::snapshot(&s, now, start, locked))
+                    .is_err()
             {
                 trace = None;
                 tracing::error!("lab trace interrupted");
@@ -83,6 +87,7 @@ struct Track {
     requested: bool,
 }
 fn video(state: Shared) -> Result<()> {
+    let replay = state.lock().unwrap().replay;
     let mut tracks: [Track; 4] = Default::default();
     let mut last_refresh = 0;
     let mut serial = 0;
@@ -154,7 +159,8 @@ fn video(state: Shared) -> Result<()> {
             let force = (available
                 && ((t.requested && elapsed >= 240) || (i != main && elapsed >= 840)))
                 || elapsed + period / 1000 > 1000;
-            let image = car.capture(i as u8, p.width, p.height);
+            let scene = if replay { lab::motion(ms) } else { car };
+            let image = scene.capture(i as u8, p.width, p.height);
             let (key, raw) = t.enc.as_mut().unwrap().compress(&image, ms, force)?;
             if raw.is_empty() {
                 continue;
@@ -174,6 +180,7 @@ fn video(state: Shared) -> Result<()> {
                 parity: if i == main { plan.parity } else { 0 },
                 ..Default::default()
             };
+            event("encoded", h, raw.len(), time_us);
             let mut next_serial = serial;
             let packets = media::split(h, &raw, &mut next_serial)?;
             let size = packets.iter().map(|p| p.len() + 48).sum::<usize>();
@@ -183,6 +190,7 @@ fn video(state: Shared) -> Result<()> {
                 || (i != main && size as f64 > tokens + 4000.)
                 || origin.elapsed().as_millis() as u64 > ms + 100
             {
+                event("skip_admission", h, size, 0);
                 t.requested = true;
                 continue;
             }
@@ -198,10 +206,13 @@ fn video(state: Shared) -> Result<()> {
                     "IDR"
                 );
             }
+            let count = packets.len();
             if packets.into_iter().any(|b| conn.send_datagram(b).is_err()) {
+                event("send_error", h, size, 0);
                 t.requested = true;
                 continue;
             }
+            event("submitted", h, size, count as u64);
             let mut s = state.lock().unwrap();
             if s.epoch == epoch {
                 s.guard.frame(i as u8, t.seq, ms);
@@ -233,7 +244,7 @@ async fn session(mut link: Link, state: &Shared, bandwidth: u32) -> Result<()> {
                         info!(epoch,"vehicle online");
                     }
                     Event::Grant(sid,l) if sid==epoch=>{
-                        if s.guard.grant(l,now){lease=l;last_sequence=0;info!("lease granted");}
+                        if !s.replay && s.guard.grant(l,now){lease=l;last_sequence=0;info!("lease granted");}
                         else{link.send.try_send(Event::Revoked(l))?}
                     }
                     Event::Revoked(l) if l==lease=>{s.guard.stop(false);lease=0}
@@ -255,6 +266,7 @@ async fn session(mut link: Link, state: &Shared, bandwidth: u32) -> Result<()> {
                             last_sequence=c.seq;
                             s.accepted+=1;
                             s.echo_age=now-c.echo_ms;
+                            event("accepted",Header{epoch,frame:c.frame,camera:c.camera,..Default::default()},0,c.seq);
                         }
                     }
                     Data::Stop=>{s.guard.stop(true);transport::send(&link.control,epoch,Data::Stopped)?;}
@@ -321,6 +333,7 @@ async fn main() -> Result<()> {
         accepted: 0,
         echo_age: 0,
         car: Car::default(),
+        replay: std::env::var("RD_REPLAY").as_deref() == Ok("1"),
         guard: Guard::default(),
         plan: network::plan(cfg.bandwidth_kbps.unwrap_or(6000), 0),
         epoch: 0,

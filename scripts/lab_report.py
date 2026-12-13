@@ -113,6 +113,10 @@ def span(frames, car, net, left, right):
 
 
 def evaluate(meta, row):
+    if meta.get("replay"):
+        if meta["grants"] or row["moving_at_start"] or row["final_mode"] != "Monitor":
+            return "unexpected_driver"
+        return "" if row["fresh_ms"] is not None else "no_fresh_frame"
     checks = []
     kind = meta["case"].get("check", "observe")
     if not row["moving_at_start"]:
@@ -310,6 +314,9 @@ def markdown(env, cases, runs):
               "检查接管前提、单一驾驶权、车端指令与画面截止期、停车锁定、恢复出图。"
               "基线另查画面目标，指定中断另查制动时限，长中断另查会话更新，混合场景另查降档与纠错。"
               "其他弱网场景用来评估退化程度，停车次数单列。"]
+    if env.get("replay"):
+        lines[0] = "# 固定运动回放 · 仅监看"
+        lines[-1] = "使用相同的合成运动轨迹，只验证恢复出图和未授予驾驶权。没有闭环驾驶与制动测量。"
     if issues:
         lines += [""] + [f"- {r['case']} / {r['seed']}　{r['issues']}" for r in issues]
     lines += ["", "[汇总](summary.csv) · [逐轮指标](runs.csv) · [分段时间序列](timeline.csv)", ""]
@@ -333,6 +340,10 @@ def archive(source, output, jobs):
     for job in jobs:
         allowed += [f"{job}/{name}" for name in (
             "vehicle.csv", "console.csv", "net-vehicle.csv", "net-console.csv", "run.json")]
+        for node in ("vehicle", "console", "cloud"):
+            event = f"{job}/{node}-events.csv"
+            if (source/event).is_file():
+                allowed.append(event)
     with ZipFile(output/"traces.zip", "w", ZIP_DEFLATED) as dst:
         for name in allowed:
             dst.write(source/name, "traces/"+name)

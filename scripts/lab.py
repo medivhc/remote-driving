@@ -61,16 +61,20 @@ def proxy_config(stages, listen, upstream, seed):
 
 
 @contextmanager
-def processes(path):
+def processes(path, *, replay=False, events=False):
     children = []
     env = dict(os.environ, SDL_VIDEODRIVER="dummy", RUST_LOG="info", NO_COLOR="1")
-    for key in ("RD_ADDRESS", "RD_LAB_TRACE"):
+    for key in ("RD_ADDRESS", "RD_LAB_TRACE", "RD_LAB_EVENTS", "RD_REPLAY"):
         env.pop(key, None)
 
     def launch(name, program, cfg, *flags, address=None, ready=None):
         params = env.copy()
         if address:
             params["RD_ADDRESS"] = address
+        if events and program in ("cloud", "vehicle", "console"):
+            params["RD_LAB_EVENTS"] = str(path / f"{name}-events.csv")
+        if replay and program == "vehicle":
+            params["RD_REPLAY"] = "1"
         if program != "cloud":
             params["RD_LAB_TRACE"] = str(path / f"{name}.csv")
         log = path / f"{name}.log"
@@ -101,7 +105,7 @@ def processes(path):
                 child.wait()
 
 
-def run(matrix, case, seed, path):
+def run(matrix, case, seed, path, *, replay=False, events=False):
     path.mkdir()
     addresses = port_addresses()
     side = case.get("link", "vehicle")
@@ -109,12 +113,12 @@ def run(matrix, case, seed, path):
     post = case.get("post_ms", matrix["post_ms"])
     duration = math.ceil((timeline[-1]["at_ms"] + post) / 1000) + 1
     meta = dict(case=case, seed=seed, link=side, warm_ms=matrix["warm_ms"], post_ms=post,
-                stages=timeline, started=now())
+                stages=timeline, started=now(), replay=replay, events=events)
     for app in ("cloud", *SIDES):
         # Avoid competing with other sessions for the fixed metrics ports.
         cfg = Path(f"configs/{app}.toml").read_text()
         (path / f"{app}.toml").write_text(re.sub(r"(?m)^metrics\s*=.*$", "", cfg))
-    with processes(path) as start:
+    with processes(path, replay=replay, events=events) as start:
         start("cloud", "cloud", path / "cloud.toml", address=addresses["cloud"],
               ready="relay listening")
         for hop in SIDES:
@@ -125,12 +129,12 @@ def run(matrix, case, seed, path):
             start("net-"+hop, "netem", cfg, ready="proxy ready")
         start("vehicle", "vehicle", path / "vehicle.toml", address=addresses["vehicle"],
               ready="vehicle online")
-        console = start("console", "console", path / "console.toml", "--demo", "--seconds",
+        console = start("console", "console", path / "console.toml", *([] if replay else ["--demo"]), "--seconds",
                         str(duration), address=addresses["console"])
         if console.wait(timeout=duration+6) != 0:
             raise RuntimeError(f"console failed in {path}")
     log = (path / "vehicle.log").read_text()
-    if "lab trace" in log or "panicked" in log:
+    if any("lab trace" in f.read_text() or "panicked" in f.read_text() for f in path.glob("*.log")):
         raise RuntimeError(f"vehicle trace incomplete in {path}")
     meta.update(grants=log.count("lease granted"), finished=now())
     (path / "run.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2)+"\n")
@@ -180,6 +184,8 @@ def main():
     parser.add_argument("--seed", type=int, action="append")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--list", action="store_true")
+    parser.add_argument("--replay", action="store_true", help="drive only the synthetic camera clock, never request control")
+    parser.add_argument("--events", action="store_true", help="collect event traces from all endpoints")
     parser.add_argument("--archive", action="store_true", help="include raw traces.zip in report")
     opts = parser.parse_args()
     matrix = tomllib.loads(opts.matrix.read_text())
@@ -196,12 +202,12 @@ def main():
     dest.mkdir(parents=True)
     shutil.copyfile(opts.matrix, dest / "matrix.toml")
     names = [f"{c['id']}-{s}" for c, s in jobs]
-    meta = dict(environment(), jobs=names)
+    meta = dict(environment(), jobs=names, replay=opts.replay, events=opts.events)
     (dest / "environment.json").write_text(json.dumps(meta, indent=2)+"\n")
     print("Evidence:", dest, flush=True)
     for i, ((case, seed), name) in enumerate(zip(jobs, names), 1):
         print(f"{now()} [{i}/{len(jobs)}] {name}", flush=True)
-        run(matrix, case, seed, dest / name)
+        run(matrix, case, seed, dest / name, replay=opts.replay, events=opts.events)
     print("Completed at", now(), flush=True)
     from lab_report import report
     if report(dest, dest/"report", opts.archive):

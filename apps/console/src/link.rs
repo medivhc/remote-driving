@@ -46,12 +46,15 @@ impl Stream {
     fn drain(&mut self, state: &Shared, now: u64) {
         for (i, q) in self.frames.iter_mut().enumerate() {
             while let Some((h, data)) = q.next(now, self.wait) {
+                transport::lab::event("assembled", h, data.len(), q.repaired);
                 match self.players[i].decode(h, &data) {
                     Ok(image) => {
+                        transport::lab::event("decoded", h, data.len(), q.skipped);
                         let mut b = state.lock().unwrap();
                         if b.offset.is_some() {
                             let age = b.age(h.capture_ms);
                             if age >= 350 {
+                                transport::lab::event("late", h, 0, age as u64);
                                 q.need_key = true;
                                 continue;
                             }
@@ -68,6 +71,7 @@ impl Stream {
                         }
                     }
                     Err(e) => {
+                        transport::lab::event("decode_error", h, 0, 0);
                         warn!(cam=i,error=%e,"decode");
                         q.need_key = true;
                     }
