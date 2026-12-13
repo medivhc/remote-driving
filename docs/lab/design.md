@@ -49,7 +49,7 @@ python3 scripts/lab_report.py logs/replay/traces --out logs/replayed
 
 批次结束后查看输出目录的 `report/index.html` 或 `report/results.md`。HTML 可离线使用。退出码 1 表示运行异常或有检查项需要复核。已生成报告时查看 `runs.csv` 的 `issues` 列。测量不完整时分析器将报错，避免把残缺批次当作完整报告。复算已知有未达标轮次的数据同样会返回 1。
 
-每轮包含两个网络配置、三端配置副本、日志、四个 CSV 和 `run.json`。`--archive` 只打包两份批次元数据、每轮的四份测量文件及运行描述。原始会话编号为随机值。网络代理和车端在退出时可能截断最后一个未完成的统计区间，正式窗口结束后额外保留至少 1 秒用于收尾。复算只使用完整窗口。
+每轮包含两个网络配置、三端配置副本、日志、四个 CSV 和 `run.json`。`--archive` 打包两份批次元数据、每轮的四份测量文件、运行描述和可选的三端事件表。证书、进程配置和日志不进入压缩包。原始会话编号为随机值。网络代理和车端在退出时可能截断最后一个未完成的统计区间，正式窗口结束后额外保留至少 1 秒用于收尾。复算只使用完整窗口。
 
 ## 自定义场景
 
@@ -121,3 +121,51 @@ phases = [
 独立脚本在两端用 UDP 套接字收发带序号的数据报，不读取代理内部计数来推算结果。先按链路容量的两倍发包，以每包 1000 字节的计费长度饱和 2 秒，在 0.2–1.9 秒内用接收首尾包间距估算转发容量，允许相对偏差 5%。再对每种时延组合发送 100 个回显请求，以同机单调时钟测量两个方向的中位时间，允许偏差 6 ms。最后对独立与突发丢包分别发送 20000 个包，按缺失序号统计丢包率和连续丢失长度，允许丢包率偏差 1.5 个百分点、平均连续长度相对偏差 25%。独立丢包为 5% 时预期连续长度约 1.053，突发场景为 5。
 
 这些容差属于模拟器自检。脚本没有校准物理蜂窝设备、调度器极端长尾或真实视频内容质量。需要接入现场采样时，可将脱敏的容量、单向时延和丢包时间序列按持续时间转换为 phases，记录采样方式后再与本实验比较。
+
+## v2 验收
+
+`lab.py` 使用可选的 `--events` 给三端打开独立的 `RD_LAB_EVENTS` 记录器。记录器使用有界队列，另起线程写文件。采样中断时运行脚本会报告异常。`--replay` 让车端按 30 Hz、5 m/s 的固定相机轨迹取景，禁用自动接管，模拟车也会拒绝授予驾驶权。该模式用于控制输入画面的复杂度，不能测制动距离。
+
+~~~bash
+# 全矩阵及重点场景合计 75 轮。各命令顺序运行，某轮未达标时仍保留报告
+python3 -B scripts/lab.py --events --archive --out logs/full
+python3 -B scripts/lab.py base cap3 loss1 --events --archive --out logs/extra \
+  --seed 404 --seed 505 --seed 606 --seed 707 --seed 808 --seed 909 --seed 1010
+python3 -B scripts/lab.py cap15 cap05 viewer --events --archive --replay --out logs/after
+
+# 单批复算，调用者提供带事件表的原始目录，不能只提供汇总表
+python3 -B scripts/lab_audit.py logs/full --out logs/review
+
+# 完整验收。before 为同矩阵、同种子的旧版固定运动回放目录
+python3 -B scripts/lab_audit.py logs/full logs/extra \
+  --motion logs/before logs/after --complete --out logs/review
+~~~
+
+首次采集的 `before` 使用提交 `9d21fff`，在该版本运行同一条 `--replay` 命令，把输出目录改成 `logs/before`。也可解开已归档的回放压缩包，将其中的 `traces` 目录作为输入。不要把两个版本的二进制文件放在同一个实验进程组里。
+
+- `assessment.csv` 保留原有 `issues`，并用 `target_issues` 标记[改进方案](improvement-plan.md)的新门槛。每轮按未舍入值判定。重点场景需要持续处于 Driving 或 Limited，恢复观察期也不能触发停车。3 Mbps 还要求至少 480p、18 FPS，1% 独立丢包要求至少 24 FPS，两者停帧占比均不超过 1%。弱带宽或云控受限场景另查降至监看档和停车。单向及双向中断从代理开始注入到首个制动采样不超过 300 ms。长中断要求新会话 2 秒内出图，`post_fps_2s` 记录首帧起连续两秒内同会话前视显示数除以 2。
+- `pipeline.csv` 按同主机上车端采集时刻选取窗口内的前视帧，按会话、相机和帧号连接三端事件。各列 P95 从采集起算，分别统计已到达该阶段的帧。`relay` 取最后一片成功向观看端提交的时间。纠错可能让接收端在最后一片到达前完成解码。各列的分位数不可相减推算某一步耗时。帧级 `accepted` 只取车端第一次确认该帧，指令级 `commands_accepted` 从会话开始统计到恢复观察期末，每条还须匹配控制端序号和显示事件。
+- `media_bytes` 是完整提交帧的 H.264 净载荷，`fec_bytes` 是按分组长度还原的校验载荷。`charged_bytes` 另含补齐、视频头及每包 48 字节估算。实际 UDP 字节请用代理上行或下行的 `tx_bytes`。采集时间与提交时间落在相邻窗口的同一帧在不同口径下可能被归入不同窗口。
+- `motion.csv` 对同场景、同种子逐一计算最长间隔的缩短比例。每对须达到 30%，且两次回放都不得接管。`--complete` 校验覆盖范围、重复种子和配对。任一门槛失败都会返回非零状态。原有 `lab_report.py` 继续按原门槛复算历史评测。
+
+### 分组开关
+
+下列开关启动时读取，默认启用。通过前缀环境变量只影响本次实验。运行脚本仅将这些开关写入 `environment.json` 的 `tuning` 字段。协议校验、停车锁定和指令时限独立生效。
+
+| 变量 | 进程 | 对照选项 |
+|---|---|---|
+| `RD_PACING` | 车端 | `0` 取消分片提交间隔，仍保留缓冲区和过期检查 |
+| `RD_AUX_SHED` | 车端 | `0` 停用积压触发的辅路暂停，档位本身仍会限制辅路 |
+| `RD_FAST_KEY` | 车端、控制端 | `0` 只依赖周期反馈，主路主动刷新最短间隔恢复到 240 ms |
+| `RD_FEC` | 车端 | `adaptive`、`key` 或默认 `reference` |
+| `RD_HOP_CC` | 车端 | `0` 回到只用首跳路径和控制端反馈的调节规则，仍使用新版接收统计 |
+| `RD_CLOUD_SHAPE` | 云端 | `0` 跳过每位观看端的帧准入判断 |
+
+~~~bash
+RD_FEC=adaptive RD_FAST_KEY=0 RD_AUX_SHED=0 python3 -B scripts/lab.py cap3 --events --out logs/pacing
+RD_FEC=adaptive RD_FAST_KEY=0 python3 -B scripts/lab.py cap3 --events --out logs/aux
+RD_FEC=key python3 -B scripts/lab.py loss1 --events --out logs/idrs
+python3 -B scripts/check.py slow_observer
+~~~
+
+开关只改变表中策略。分片调度、编码器量化范围、报文协议和时间采样也在演进，复现历史构建时请检出对应提交。相同种子重现代理的随机数序列，操作系统调度和视频编码负载仍会改变实际到包序列。实验期间应避免同时运行其他视频负载。

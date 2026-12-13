@@ -4,6 +4,8 @@ Linux 车端渲染可驾驶的封闭场地，将四路 H.264 视频经 QUIC 云�
 
 **使用边界**　当前执行器只有软件模拟车辆。没有接入实车、CAN 总线、线控底盘或物理急停回路。20 km/h、制动参数和超时阈值仅适用于本模拟器。禁止把原型视为经过功能安全验证的实车系统。
 
+**升级提示**　当前协议为 `drive/2`，车端、云端和控制端须同时更新。旧版连接会被拒绝。
+
 ![三端联调时的 SDL 控制台](docs/console.png)
 
 [三端设计与协议](docs/design.md) · [弱网实验报告](docs/lab/README.md) · [模拟器设计](docs/lab/design.md) · [早期联调报告](docs/report.md)
@@ -79,10 +81,10 @@ python3 scripts/lab_calibrate.py
 python3 scripts/lab.py base downcut --seed 101
 
 # 一次跑完 18 个场景和 3 个种子，生成离线报告与原始测量包
-python3 scripts/lab.py --archive
+python3 scripts/lab.py --events --archive
 ~~~
 
-每批次写入单独的 logs/lab-* 目录。在其 report 子目录打开 index.html 逐轮查看曲线。发生指标未达标时仍会写出报告并返回非零退出码。此次实测保留了基线帧率未达标的轮次。
+每批次写入单独的 logs/lab-* 目录。在其 report 子目录打开 index.html 逐轮查看曲线。发生指标未达标时仍会写出报告并返回非零退出码。使用 `--events` 可记录三端逐帧事件。使用 `--replay` 可在禁止接管的条件下回放固定运动轨迹。[新门槛和复算说明](docs/lab/design.md#v2-验收)包含独立的连续驾驶与恢复检查。
 
 [中文评测与结论](docs/lab/README.md) · [下一版改进方案](docs/lab/improvement-plan.md) · [PDF](docs/lab/report.pdf) · [逐轮 CSV](docs/lab/runs.csv) · [自定义场景与统计口径](docs/lab/design.md) · [默认矩阵](configs/lab.toml)
 
@@ -96,8 +98,8 @@ python3 scripts/check.py
 python3 scripts/check.py freeze outage weak reconnect
 ```
 
-联调脚本仅依赖 Python 3 标准库，使用 SDL2 离屏驱动和真实 QUIC 数据包，执行前关闭同端口的本地演示。测试会在 `logs/check-*/` 保存每个进程日志和 BMP 截图。全套 8 项测试约需两分钟。正常场景要求主视角平均至少 28 FPS、P95 不高于 180 ms 且三路辅视角均持续出图。弱网不承诺连续满帧。测试主机应避免并行编译和其他重负载。
+联调脚本仅依赖 Python 3 标准库，使用 SDL2 离屏驱动和真实 QUIC 数据包，执行前关闭同端口的本地演示。测试会在 `logs/check-*/` 保存每个进程日志和 BMP 截图。全套 9 项测试约需两分钟。正常场景要求主视角平均至少 28 FPS、P95 不高于 180 ms 且三路辅视角均持续出图。弱网不承诺连续满帧。测试主机应避免并行编译和其他重负载。
 
-本机 Prometheus 文本指标可用 `curl http://127.0.0.1:9511/metrics` 读取。云端端口 9510，车端 9511，控制端 9512，第二控制端 9513。配置中删除 `metrics` 字段可停用。以 `RUST_LOG=info,vehicle=debug` 直接运行车端可查看关键帧大小和排队量。一键演示改用 `RD_LOG`。
+本机 Prometheus 文本指标可用 `curl http://127.0.0.1:9511/metrics` 读取。云端端口 9510，车端 9511，控制端 9512，第二控制端 9513。配置中删除 `metrics` 字段可停用。以 `RUST_LOG=info` 启动车端可查看 `adapt` 调整原因和两跳测量。一键演示改用 `RD_LOG`。
 
 业务和协议均使用 Rust。视频编解码通过 openh264 绑定源码编译的 Cisco OpenH264，桌面使用 SDL2。界面字体是 Noto Sans CJK SC 的字形子集，许可见 [OFL](apps/console/assets/OFL.txt)。面向产品分发前应检查 H.264 专利许可、第三方依赖和平台要求。
