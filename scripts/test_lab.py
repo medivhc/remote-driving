@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from lab import ROOT, proxy_config, schedule, select
-from lab_report import evaluate, gaps, network, quantile
+from lab_report import evaluate, fmt, gaps, network, quantile
 
 
 class Matrix(unittest.TestCase):
@@ -38,6 +38,10 @@ class Matrix(unittest.TestCase):
 
 
 class Statistics(unittest.TestCase):
+    def test_display_rounding(self):
+        self.assertEqual(fmt(28.625, 2), "28.63")
+        self.assertEqual(fmt(None, 1), "—")
+
     def test_nearest_rank(self):
         self.assertIsNone(quantile([], 95))
         self.assertEqual(quantile(list(range(1, 101)), 95), 95)

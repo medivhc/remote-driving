@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 import math
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from statistics import mean, median
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -250,7 +251,10 @@ def write_csv(path, rows):
 
 
 def fmt(x, places=0):
-    return "—" if x is None else f"{x:.{places}f}"
+    if x is None:
+        return "—"
+    # Match the dashboard's nearest-away-from-zero rounding on exact ties.
+    return str(Decimal(str(x)).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP))
 
 
 def markdown(env, cases, runs):
@@ -275,7 +279,7 @@ def markdown(env, cases, runs):
     ]
     for r in cases:
         qs = " / ".join(fmt(r[k]) for k in ("p50_ms", "p95_ms", "p99_ms"))
-        lines.append(f"| {r['title']} | {r['samples']} | {r['fps']:.2f} | "
+        lines.append(f"| {r['title']} | {r['samples']} | {fmt(r['fps'],2)} | "
                      f"{r['fps_low']:.1f}–{r['fps_high']:.1f} | {qs} | {r['freeze_pct']:.1f}% | "
                      f"{fmt(r['gap_ms'])} | {r['stops']}/{r['runs']} | {fmt(r['fresh_max_ms'])} |")
     lines += [
