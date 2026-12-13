@@ -87,6 +87,8 @@ def check(label, profile, seconds, *args):
         print(label, summary, flush=True)
         expect("mode=Driving" in output and output.count("lease acquired") == 1,
                "expected one driving session")
+        if label in ("identity", "exclusive"):
+            expect("mode=Driving" in summary, "primary drive was interrupted")
         if label == "baseline":
             fps = float(re.search(r"main_fps=([0-9.]+)", summary)[1])
             p95 = int(re.search(r"p95_ms=(\d+)", summary)[1])
@@ -130,6 +132,10 @@ def check(label, profile, seconds, *args):
                 expect(stage_time and any(0<=t-int(stage_time[1])<=1000 for t in cuts),
                        "did not reduce tier within one second")
         elif label == "emergency":
+            event = next(line for line in vehicle.splitlines() if "mode=Emergency" in line)
+            moving = float(re.search(r"speed_mps=([0-9.]+)", event)[1]) > 0.5
+            expect(moving and "mode=Stopping" not in vehicle.partition("mode=Emergency")[0],
+                   "emergency command must interrupt a moving car")
             expect("emergency confirmed" in output and "mode=Emergency" in output
                    and "mode=Monitor speed_cms=0" in summary, "reset failed")
 

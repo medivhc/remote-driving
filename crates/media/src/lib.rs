@@ -24,12 +24,12 @@ pub struct H264 {
 }
 impl H264 {
     pub fn new(kbps: u32, fps: u32) -> Result<Self> {
-        // Constrain IDR bursts on narrow uplinks; use normal rate control at 720p.
+        // Constrain simultaneous IDR bursts, including when all four tracks start.
         let min_qp = match kbps {
             0..=250 => 42,
             251..=400 => 34,
             401..=800 => 31,
-            _ => 0,
+            _ => 29,
         };
         let config = EncoderConfig::new()
             .qp(QpRange::new(min_qp, 51))
@@ -40,7 +40,7 @@ impl H264 {
             .profile(Profile::Baseline)
             .num_threads(1)
             .skip_frames(true)
-            .intra_frame_period(IntraFramePeriod::from_num_frames(fps));
+            .intra_frame_period(IntraFramePeriod::auto());
         Ok(Self {
             inner: Encoder::with_api_config(OpenH264API::from_source(), config)?,
             started: false,
@@ -232,7 +232,11 @@ impl Reorder {
             let gap = id != self.last + 1 && !f.header.key;
             // IDRs can take longer to serialize than the reorder window. Only start the gap timer when progress stops.
             let quiet = now.saturating_sub(f.latest);
-            let wait = wait_ms.clamp(20, 50);
+            let wait = if f.header.key {
+                50
+            } else {
+                wait_ms.clamp(20, 50)
+            };
             if age < 150 && ((!f.complete() && quiet < wait) || (gap && age < wait)) {
                 return None;
             }
@@ -330,7 +334,7 @@ mod tests {
             }
         }
         assert!(q.next(20, 30).is_none());
-        assert_eq!(q.next(37, 30).unwrap().0.frame, 3);
+        assert_eq!(q.next(54, 30).unwrap().0.frame, 3);
         assert_eq!(q.skipped, 2);
     }
     #[test]

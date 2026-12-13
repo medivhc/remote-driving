@@ -75,6 +75,7 @@ struct Track {
 }
 fn video(state: Shared) -> Result<()> {
     let mut tracks: [Track; 4] = Default::default();
+    let mut last_refresh = 0;
     let mut serial = 0;
     let mut epoch = 0;
     let mut tokens = 0f64;
@@ -97,6 +98,7 @@ fn video(state: Shared) -> Result<()> {
         };
         if current != epoch {
             tracks = Default::default();
+            last_refresh = 0;
             serial = 0;
             epoch = current;
             tokens = 64_000.;
@@ -128,12 +130,21 @@ fn video(state: Shared) -> Result<()> {
                 continue;
             }
             let ms = time_us / 1000;
+            // Large IDRs from four cameras can exhaust a 6 Mbps path in one burst.
+            // Give the main view first use of the queue. Delay auxiliary IDRs
+            // while continuing to send their deltas, up to the one-second GOP.
+            let elapsed = ms.saturating_sub(t.last_key);
+            let available = i == main || ms.saturating_sub(last_refresh) >= 100;
             if t.profile != p || t.enc.is_none() {
+                if !available {
+                    continue;
+                }
                 t.enc = Some(H264::new(p.kbps, p.fps)?);
                 t.profile = p;
             }
-            let force = t.requested && ms.saturating_sub(t.last_key) >= 240
-                || ms.saturating_sub(t.last_key) >= 1000;
+            let force = (available
+                && ((t.requested && elapsed >= 240) || (i != main && elapsed >= 840)))
+                || elapsed + period / 1000 > 1000;
             let image = car.capture(i as u8, p.width, p.height);
             let (key, raw) = t.enc.as_mut().unwrap().compress(&image, ms, force)?;
             if raw.is_empty() {
@@ -141,6 +152,7 @@ fn video(state: Shared) -> Result<()> {
             }
             t.seq += 1;
             if key {
+                last_refresh = ms;
                 t.last_key = ms;
                 t.requested = false;
             }
