@@ -1,3 +1,4 @@
+mod lab;
 use anyhow::{Result, bail};
 use media::{CameraSource, H264, VideoEncoder};
 use network::{Controller, Plan, Profile};
@@ -21,6 +22,8 @@ struct State {
     epoch: u64,
     video: Option<Connection>,
     keys: u8,
+    accepted: u64,
+    echo_age: u64,
     tx_bytes: u64,
     frames: u64,
 }
@@ -31,7 +34,7 @@ impl State {
 }
 type Shared = Arc<Mutex<State>>;
 
-fn physics(state: Shared) {
+fn physics(state: Shared, mut trace: Option<std::sync::mpsc::SyncSender<lab::Sample>>) {
     let mut last = Instant::now();
     let mut previous = Mode::Monitor;
     loop {
@@ -45,6 +48,12 @@ fn physics(state: Shared) {
             let limit = s.guard.limit;
             s.car.advance(input, limit, dt);
             let mode = s.guard.mode;
+            if let Some(writer) = &trace
+                && writer.try_send(lab::Sample::snapshot(&s, now)).is_err()
+            {
+                trace = None;
+                tracing::error!("lab trace interrupted");
+            }
             if mode != previous {
                 let age = s.guard.age(now);
                 let command_age_ms = s.guard.command_age(now);
@@ -242,7 +251,11 @@ async fn session(mut link: Link, state: &Shared, bandwidth: u32) -> Result<()> {
                 match p.data{
                     Data::Input(c)=>{
                         let car=s.car;
-                        if s.guard.command(c,now,car.speed,car.reverse){last_sequence=c.seq;}
+                        if s.guard.command(c,now,car.speed,car.reverse){
+                            last_sequence=c.seq;
+                            s.accepted+=1;
+                            s.echo_age=now-c.echo_ms;
+                        }
                     }
                     Data::Stop=>{s.guard.stop(true);transport::send(&link.control,epoch,Data::Stopped)?;}
                     Data::Ping(ts)=>transport::send(&link.control,epoch,Data::Pong(ts,now))?,
@@ -301,8 +314,12 @@ async fn run(cfg: Config, state: Shared) -> Result<()> {
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<()> {
     let cfg = transport::init("configs/vehicle.toml")?;
+    let origin = Instant::now();
+    let trace = lab::start(origin)?;
     let state = Arc::new(Mutex::new(State {
-        origin: Instant::now(),
+        origin,
+        accepted: 0,
+        echo_age: 0,
         car: Car::default(),
         guard: Guard::default(),
         plan: network::plan(cfg.bandwidth_kbps.unwrap_or(6000), 0),
@@ -325,7 +342,7 @@ async fn main() -> Result<()> {
     thread::Builder::new()
         .name("vehicle-safety".into())
         .spawn(move || {
-            physics(a);
+            physics(a, trace);
             let _ = ptx.send(());
         })?;
     thread::Builder::new()

@@ -5,6 +5,7 @@ use media::Image;
 use protocol::*;
 use std::{
     collections::VecDeque,
+    io::{BufWriter, Write},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -184,6 +185,11 @@ async fn main() -> Result<()> {
     let cfg = transport::init("configs/console.toml")?;
     let options = Options::read()?;
     let state = Arc::new(Mutex::new(Board::new()));
+    let mut trace = transport::lab::trace(
+        state.lock().unwrap().start,
+        "us,epoch,camera,frame,capture_ms,height,key,repaired,skipped,rtt_ms",
+    )?
+    .map(BufWriter::new);
     let data = state.clone();
     transport::metrics(cfg.metrics,move||{
         let b=data.lock().unwrap();
@@ -262,6 +268,9 @@ async fn main() -> Result<()> {
             std::mem::take(&mut b.pending)
         };
         let headers = std::array::from_fn(|i| pics[i].as_ref().map(|pic| pic.header));
+        let heights = pics
+            .each_ref()
+            .map(|p| p.as_ref().map_or(0, |pic| pic.height));
         let hud = desktop::Hud::from_board(&b, &headers);
         drop(b);
         if let Some(ui) = ui.as_mut() {
@@ -273,7 +282,25 @@ async fn main() -> Result<()> {
             shot |= capture.is_some();
         }
         if !frozen && hud.live {
-            state.lock().unwrap().presented(headers);
+            let mut board = state.lock().unwrap();
+            board.presented(headers);
+            if let Some(out) = &mut trace {
+                let us = board.start.elapsed().as_micros();
+                let (epoch, repaired, skipped, rtt) =
+                    (board.epoch, board.repaired, board.dropped, board.rtt);
+                drop(board);
+                for h in headers.into_iter().flatten().filter(|h| h.epoch == epoch) {
+                    writeln!(
+                        out,
+                        "{us},{epoch},{},{},{},{},{},{repaired},{skipped},{rtt}",
+                        h.camera,
+                        h.frame,
+                        h.capture_ms,
+                        heights[h.camera as usize],
+                        u8::from(h.key)
+                    )?;
+                }
+            }
         }
         if network.is_finished() {
             anyhow::bail!("network task ended")
@@ -282,6 +309,9 @@ async fn main() -> Result<()> {
             Duration::from_millis(if options.headless { 4 } else { 16 })
                 .saturating_sub(frame_start.elapsed()),
         );
+    }
+    if let Some(out) = &mut trace {
+        out.flush()?;
     }
     let mut b = state.lock().unwrap();
     b.input.enabled = false;

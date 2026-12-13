@@ -1,4 +1,5 @@
 //! Common QUIC setup, certificate pinning, and framed reliable control channel.
+pub mod lab;
 use anyhow::{Context, Result, ensure};
 use protocol::*;
 use quinn::{
