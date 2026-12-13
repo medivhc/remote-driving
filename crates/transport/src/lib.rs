@@ -277,3 +277,8 @@ pub async fn metrics(
     });
     Ok(())
 }
+
+/// A/B switches, read once when starting each service.
+pub fn enabled(name: &str) -> bool {
+    std::env::var(name).as_deref() != Ok("0")
+}

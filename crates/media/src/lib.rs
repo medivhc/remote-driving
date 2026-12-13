@@ -26,10 +26,11 @@ impl H264 {
     pub fn new(kbps: u32, fps: u32) -> Result<Self> {
         // Constrain simultaneous IDR bursts, including when all four tracks start.
         let min_qp = match kbps {
-            0..=250 => 42,
-            251..=400 => 34,
-            401..=800 => 31,
-            _ => 29,
+            0..=250 => 47,
+            251..=400 => 39,
+            401..=800 => 36,
+            801..=1800 => 35,
+            _ => 33,
         };
         let config = EncoderConfig::new()
             .qp(QpRange::new(min_qp, 51))
@@ -258,6 +259,26 @@ impl Reorder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn serial_is_assigned_in_wire_order() {
+        let mut packet = split(
+            Header {
+                frame: 123,
+                camera: 1,
+                ..Default::default()
+            },
+            &[42; 100],
+            &mut 0,
+        )
+        .unwrap()
+        .remove(0);
+        let mut h = Header::read(&packet).unwrap();
+        packet = protocol::with_serial(packet, 99);
+        h.serial = 99;
+        assert_eq!(Header::read(&packet), Some(h));
+        assert_eq!(&packet[VIDEO_HEADER..], &[42; 100]);
+    }
+
     #[test]
     fn shortened_codes_recover_short_tail_without_mtu_padding() {
         for size in [1, 64, CHUNK + 1, CHUNK * GROUP - 13, CHUNK * GROUP + 73] {

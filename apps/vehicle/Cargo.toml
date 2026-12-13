@@ -14,4 +14,4 @@ simulator.workspace = true
 safety.workspace = true
 network.workspace = true
 tracing.workspace = true
-
+bytes.workspace = true

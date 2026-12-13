@@ -1,7 +1,9 @@
 mod lab;
+mod pacing;
 use anyhow::{Result, bail};
 use media::{CameraSource, H264, VideoEncoder};
 use network::{Controller, Plan, Profile};
+use pacing::{Lane as VideoLane, Pacer, Pending};
 use protocol::*;
 use quinn::Connection;
 use safety::Guard;
@@ -85,15 +87,26 @@ struct Track {
     next_us: u64,
     last_key: u64,
     requested: bool,
+    broken: bool,
+    pending: Option<Pending>,
+    estimate: usize,
 }
+impl Track {
+    fn invalidate(&mut self) {
+        self.pending = None;
+        self.broken = true;
+    }
+}
+
 fn video(state: Shared) -> Result<()> {
     let replay = state.lock().unwrap().replay;
     let mut tracks: [Track; 4] = Default::default();
     let mut last_refresh = 0;
     let mut serial = 0;
     let mut epoch = 0;
-    let mut tokens = 0f64;
-    let mut previous = Instant::now();
+    let mut pacer = Pacer::default();
+    let paced = transport::enabled("RD_PACING");
+    let shed = transport::enabled("RD_AUX_SHED");
     loop {
         let (current, conn, plan, car, origin, keys) = {
             let mut s = state.lock().unwrap();
@@ -115,17 +128,46 @@ fn video(state: Shared) -> Result<()> {
             last_refresh = 0;
             serial = 0;
             epoch = current;
-            tokens = 64_000.;
+            pacer.reset();
         }
-        let rate = (plan.budget.saturating_sub(100) as f64) * 125.;
-        let capacity = (rate * 0.09).clamp(12000., 64000.);
-        tokens = (tokens + previous.elapsed().as_secs_f64() * rate).min(capacity);
-        previous = Instant::now();
         let main = usize::from(car.reverse);
-        for i in [main, 1 - main, 2, 3] {
+        let kbps = plan.budget.saturating_sub(100).max(100);
+        let mut lane = VideoLane {
+            state: &state,
+            conn: &conn,
+            origin,
+            main,
+            kbps,
+            paced,
+            serial: &mut serial,
+            last_refresh: &mut last_refresh,
+        };
+        pacer.pump(&mut tracks, &mut lane);
+        let backlog = 65536usize.saturating_sub(conn.datagram_send_buffer_space());
+        let queue_us = Pacer::delay_us(backlog, kbps);
+        let primary_left = tracks[main].pending.as_ref().map_or(0, |p| p.left);
+        let allowed = if shed {
+            pacer.auxiliaries(
+                origin.elapsed().as_micros() as u64,
+                queue_us,
+                Pacer::delay_us(primary_left, kbps),
+            )
+        } else {
+            3
+        };
+        for (rank, i) in [main, 1 - main, 2, 3].into_iter().enumerate() {
+            pacer.pump(&mut tracks, &mut lane);
+            let queued = tracks
+                .iter()
+                .filter_map(|t| t.pending.as_ref())
+                .map(|p| p.left)
+                .sum::<usize>();
             let t = &mut tracks[i];
             t.requested |= keys & (1 << i) != 0;
             let p = if i == main { plan.main } else { plan.aux };
+            if t.pending.is_some() || rank > allowed {
+                continue;
+            }
             if p.fps == 0 {
                 t.enc = None;
                 continue;
@@ -140,7 +182,22 @@ fn video(state: Shared) -> Result<()> {
             } else {
                 t.next_us + period
             };
-            if tokens <= 0. || conn.datagram_send_buffer_space() < 8192 {
+            let expected = Pacer::delay_us(t.estimate + if rank == 0 { 0 } else { queued }, kbps);
+            if queue_us + expected > if rank == 0 { 100_000 } else { 55_000 }
+                || conn.datagram_send_buffer_space() < 8192
+            {
+                event(
+                    "pre_skip",
+                    Header {
+                        epoch,
+                        camera: i as u8,
+                        capture_ms: time_us / 1000,
+                        ..Default::default()
+                    },
+                    queued,
+                    queue_us,
+                );
+                t.estimate /= 2;
                 continue;
             }
             let ms = time_us / 1000;
@@ -148,7 +205,7 @@ fn video(state: Shared) -> Result<()> {
             // Give the main view first use of the queue. Delay auxiliary IDRs
             // while continuing to send their deltas, up to the one-second GOP.
             let elapsed = ms.saturating_sub(t.last_key);
-            let available = i == main || ms.saturating_sub(last_refresh) >= 100;
+            let available = i == main || ms.saturating_sub(*lane.last_refresh) >= 100;
             if t.profile != p || t.enc.is_none() {
                 if !available {
                     continue;
@@ -156,8 +213,9 @@ fn video(state: Shared) -> Result<()> {
                 t.enc = Some(H264::new(p.kbps, p.fps)?);
                 t.profile = p;
             }
-            let force = (available
-                && ((t.requested && elapsed >= 240) || (i != main && elapsed >= 840)))
+            let force = t.broken
+                || (available
+                    && ((t.requested && elapsed >= 240) || (i != main && elapsed >= 840)))
                 || elapsed + period / 1000 > 1000;
             let scene = if replay { lab::motion(ms) } else { car };
             let image = scene.capture(i as u8, p.width, p.height);
@@ -166,11 +224,6 @@ fn video(state: Shared) -> Result<()> {
                 continue;
             }
             t.seq += 1;
-            if key {
-                last_refresh = ms;
-                t.last_key = ms;
-                t.requested = false;
-            }
             let h = Header {
                 epoch,
                 frame: t.seq,
@@ -181,45 +234,29 @@ fn video(state: Shared) -> Result<()> {
                 ..Default::default()
             };
             event("encoded", h, raw.len(), time_us);
-            let mut next_serial = serial;
-            let packets = media::split(h, &raw, &mut next_serial)?;
-            let size = packets.iter().map(|p| p.len() + 48).sum::<usize>();
+            let packets = media::split(h, &raw, &mut 0)?;
+            let pending = Pending::new(h, packets);
             let limit = conn.max_datagram_size().unwrap_or(0);
-            if packets.iter().any(|b| b.len() > limit)
-                || size > conn.datagram_send_buffer_space()
-                || (i != main && size as f64 > tokens + 4000.)
+            if (!key && t.broken)
+                || pending.packets.iter().any(|p| p.len() > limit)
                 || origin.elapsed().as_millis() as u64 > ms + 100
             {
-                event("skip_admission", h, size, 0);
-                t.requested = true;
+                event("skip_admission", h, pending.bytes, 0);
+                t.invalidate();
                 continue;
             }
-            serial = next_serial;
-            tokens -= size as f64;
-            if key && i == main {
-                tracing::debug!(
-                    ms,
-                    tier = plan.tier,
-                    frame = t.seq,
-                    size,
-                    backlog = 65536 - conn.datagram_send_buffer_space(),
-                    "IDR"
-                );
+            if key {
+                // Reserve a refresh slot on enqueue. The stream's last successful
+                // key frame moves only when the final fragment is accepted.
+                *lane.last_refresh = ms;
+                t.broken = false;
+                t.requested = false;
+            } else {
+                t.estimate = (t.estimate * 3 + pending.bytes) / 4;
             }
-            let count = packets.len();
-            if packets.into_iter().any(|b| conn.send_datagram(b).is_err()) {
-                event("send_error", h, size, 0);
-                t.requested = true;
-                continue;
-            }
-            event("submitted", h, size, count as u64);
-            let mut s = state.lock().unwrap();
-            if s.epoch == epoch {
-                s.guard.frame(i as u8, t.seq, ms);
-                s.tx_bytes += size as u64;
-                s.frames += 1;
-            }
+            t.pending = Some(pending);
         }
+        pacer.pump(&mut tracks, &mut lane);
         thread::sleep(Duration::from_millis(1));
     }
 }

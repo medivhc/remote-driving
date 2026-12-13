@@ -151,6 +151,13 @@ pub struct Header {
     pub key: bool,
     pub serial: u64,
 }
+/// Number the wire order after the pacer has interleaved camera queues.
+/// Locally discarded unsent shards never create artificial network loss.
+pub fn with_serial(packet: Bytes, serial: u64) -> Bytes {
+    let mut packet = bytes::BytesMut::from(packet);
+    packet[28..36].copy_from_slice(&serial.to_be_bytes());
+    packet.freeze()
+}
 impl Header {
     pub fn write(&self, out: &mut Vec<u8>) {
         out.extend([b'V', VERSION as u8, self.camera, u8::from(self.key)]);
