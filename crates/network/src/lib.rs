@@ -206,7 +206,10 @@ impl Controller {
         };
         let overflow =
             loss > 50 && (!two_hops || busy || queue > 20 || report.queue_ms > 25 || late);
-        let congested = self.delay_count >= 2 || overflow;
+        // A growing transport queue corroborated by high frame transit can
+        // exhaust a short access queue within one reporting interval.
+        let pressure = two_hops && queue > 35 && transit > 55;
+        let congested = self.delay_count >= 2 || overflow || pressure;
         let mut reason = if floor == [0; 2] {
             "hold"
         } else {
@@ -222,6 +225,8 @@ impl Controller {
                     "control_rtt"
                 } else if busy {
                     "backlog"
+                } else if pressure {
+                    "path_and_frame_delay"
                 } else {
                     "delay"
                 };
@@ -402,6 +407,28 @@ mod tests {
         assert_eq!(floor.sample(1200, [109, 0], true), [110, 0]);
         assert_eq!(floor.sample(1800, [110, 0], true), [0, 0]);
         assert_eq!(floor.sample(2000, [110, 0], false), [0, 0]);
+    }
+    #[test]
+    fn respond_before_overflow_only_when_both_delay_signals_agree() {
+        let up = Hop {
+            queue_ms: 61,
+            rtt_ms: 109,
+            ..Default::default()
+        };
+        let f = Feedback {
+            rtt_ms: 116,
+            queue_ms: 81,
+            ..Default::default()
+        };
+        let mut c = Controller::new(6000);
+        assert_eq!(c.update(200, f, up, 2400, true), "path_and_frame_delay");
+        assert_eq!(c.budget, 4200);
+        let mut isolated = Controller::new(6000);
+        isolated.update(200, Feedback { queue_ms: 15, ..f }, up, 2400, true);
+        assert_eq!(isolated.budget, 6000);
+        let mut legacy = Controller::new(6000);
+        legacy.update(200, f, up, 2400, false);
+        assert_eq!(legacy.budget, 6000);
     }
     #[test]
     fn down_fast_then_recover() {
