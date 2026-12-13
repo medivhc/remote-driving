@@ -158,8 +158,12 @@ fn receipt(h: &Hud) -> (String, Rgb) {
         || h.status_age.is_some_and(|v| v > 100);
     (
         format!(
-            "{lease}    指令 {} ms    确认画面 {} ms    遥测 {telemetry} ms",
-            t.command_ms, t.view_ms
+            "{lease}   指令 #{}  {} ms   {}视 #{}  {} ms   遥测 {telemetry} ms",
+            t.accepted_seq,
+            t.command_ms,
+            if t.accepted_camera == 0 { "前" } else { "后" },
+            t.accepted_frame,
+            t.view_ms
         ),
         if warning { GOLD } else { LIGHT },
     )
@@ -510,8 +514,8 @@ impl Dashboard {
             } else {
                 let reason = if !h.live {
                     "等待连接"
-                } else if t.tier < 2 && i != usize::from(t.reverse) {
-                    "带宽受限"
+                } else if i != usize::from(t.reverse) {
+                    "画面暂停"
                 } else {
                     "画面失效"
                 };

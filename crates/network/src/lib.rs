@@ -207,6 +207,15 @@ impl Controller {
     pub fn current(&self) -> Plan {
         plan(self.budget, self.loss)
     }
+    pub fn protected(&self, protection: Protection) -> Plan {
+        let mut p = protection.allocate(self.current());
+        // At full budget two parity shards still fit without reconfiguring
+        // encoders. Keep the same pacer limit for short groups and keyframes.
+        if protection == Protection::Reference && p.tier == 4 && self.loss >= 5 {
+            p.parity = 2;
+        }
+        p
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -264,6 +273,27 @@ mod tests {
         );
         assert_eq!(c.budget, 1187);
         assert_eq!(c.current().tier, 1);
+    }
+    #[test]
+    fn isolated_loss_increases_protection_inside_the_same_budget() {
+        let mut c = Controller::new(6000);
+        let before = c.protected(Protection::Reference);
+        c.update(
+            200,
+            Feedback {
+                loss_permille: 6,
+                ..Default::default()
+            },
+            Hop::default(),
+            2400,
+            true,
+        );
+        let after = c.protected(Protection::Reference);
+        assert_eq!(before.budget, after.budget);
+        assert_eq!(before.main, after.main);
+        assert_eq!(before.aux, after.aux);
+        assert_eq!((before.parity, after.parity), (1, 2));
+        assert_eq!(c.protected(Protection::Adaptive).parity, 0);
     }
     #[test]
     fn down_fast_then_recover() {

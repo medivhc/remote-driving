@@ -31,7 +31,7 @@ def scenario(label, profile="normal"):
         file = directory / ((log or program) + ".log")
         env = dict(ENV)
         if proxy:
-            env["RD_ADDRESS"] = "127.0.0.1:5543"
+            env["RD_ADDRESS"] = "127.0.0.1:5543" if proxy is True else proxy
         with file.open("w") as output:
             process = subprocess.Popen([BIN / program, *args], stdout=output,
                                        stderr=subprocess.STDOUT, env=env)
@@ -63,6 +63,16 @@ def check(label, profile, seconds, *args):
     with scenario(label, profile) as (path, launch):
         primary = launch("console", "configs/console.toml", "--demo", "--seconds",
                          str(seconds), "--screenshot", path / "panel.bmp", *args)
+        if label == "slow_observer":
+            proxy = launch("netem", "configs/slow-observer.toml", log="slow-net")
+            time.sleep(1.9)
+            observer = launch("console", "configs/observer.toml", "--headless", "--seconds",
+                              "5", log="slow-viewer", proxy="127.0.0.1:5553")
+            expect(observer.wait(timeout=8) == 0 and proxy.poll() is None, "observer failed")
+            other = (path / "slow-viewer.log").read_text()
+            expect("stream ready" in other and "lease acquired" not in other
+                   and any(int(v) for v in re.findall(r"rx_kbps=(\d+)", other)),
+                   "slow viewer failed to receive media")
         if label == "exclusive":
             time.sleep(1.9)
             observer = launch("console", "configs/observer.toml", "--headless",
@@ -87,6 +97,10 @@ def check(label, profile, seconds, *args):
         print(label, summary, flush=True)
         expect("mode=Driving" in output and output.count("lease acquired") == 1,
                "expected one driving session")
+        if label == "slow_observer":
+            expect("mode=Stopping" not in vehicle and "mode=Driving" in summary
+                   and float(re.search(r"main_fps=([0-9.]+)", summary)[1]) >= 25,
+                   "slow observer degraded the driver")
         if label in ("identity", "exclusive"):
             expect("mode=Driving" in summary, "primary drive was interrupted")
         if label == "baseline":
@@ -152,6 +166,7 @@ if __name__ == "__main__":
         "emergency": ("normal", 7, "--stop-after", "3", "--reset-after", "6"),
         "exclusive": ("normal", 6),
         "identity": ("normal", 4),
+        "slow_observer": ("normal", 8),
         "outage": ("outage", 12),
         "weak": ("netem", 29),
         "reconnect": ("reconnect", 21),

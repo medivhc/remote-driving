@@ -1,0 +1,13 @@
+# A second, independently constrained cloud-to-viewer leg.
+listen = "127.0.0.1:5553"
+upstream = "127.0.0.1:5443"
+seed = 303
+
+[[stages]]
+at_ms = 0
+up_kbps = 50000
+down_kbps = 500
+rtt_ms = 50
+loss_percent = 0.0
+down_loss_percent = 1.0
+jitter_ms = 3

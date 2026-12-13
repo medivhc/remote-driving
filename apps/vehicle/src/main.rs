@@ -291,7 +291,7 @@ async fn session(mut link: Link, state: &Shared, bandwidth: u32) -> Result<()> {
                 let now=s.now();
                 match e{
                     Event::Ready(sid)=>{
-                        epoch=sid;s.epoch=sid;s.plan=s.protection.allocate(ctrl.current());s.video=Some(link.video.clone());s.keys=15;
+                        epoch=sid;s.epoch=sid;s.plan=ctrl.protected(s.protection);s.video=Some(link.video.clone());s.keys=15;
                         info!(epoch,"vehicle online");
                     }
                     Event::Grant(sid,l) if sid==epoch=>{
@@ -341,7 +341,7 @@ async fn session(mut link: Link, state: &Shared, bandwidth: u32) -> Result<()> {
                         last_report=now;
                         prior=stats;
                         let reason=ctrl.update(now,r,up,tx as u32,two_hops);
-                        let plan=protection.allocate(ctrl.current());
+                        let plan=ctrl.protected(protection);
                         let mut s=state.lock().unwrap();
                         let changed=plan.tier!=s.plan.tier||plan.parity!=s.plan.parity||plan.budget!=s.plan.budget;
                         s.plan=plan;s.keys|=r.missing&15;
