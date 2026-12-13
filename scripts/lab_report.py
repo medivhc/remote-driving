@@ -312,6 +312,17 @@ def markdown(env, cases, runs):
     return "\n".join(lines)
 
 
+def dashboard(env, cases, runs, timeline):
+    fields = ("case", "seed", "begin_ms", "end_ms", "phase", "fps", "p95_ms",
+              "freeze_pct", "accepted_hz", "end_speed_kmh", "up_tx_kbps", "down_tx_kbps")
+    ticks = [{k: round(row[k], 3) if isinstance(row[k], float) else row[k] for k in fields}
+             for row in timeline]
+    payload = json.dumps(dict(meta=env, cases=cases, runs=runs, ticks=ticks),
+                         ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    template = Path(__file__).with_name("lab.html").read_text()
+    return template.replace("__LAB_DATA__", payload.replace("<", "\\u003c"))
+
+
 def archive(source, output, jobs):
     # Keep only numerical traces and experiment settings. Never include keys or logs.
     allowed = ["environment.json", "matrix.toml"]
@@ -341,6 +352,7 @@ def report(source, output, save_traces=False):
     for filename, rows in (("summary", cases), ("runs", runs), ("timeline", timeline)):
         write_csv(output / f"{filename}.csv", rows)
     (output / "results.md").write_text(markdown(env, cases, runs))
+    (output / "index.html").write_text(dashboard(env, cases, runs, timeline))
     if save_traces:
         archive(source, output, env["jobs"])
     failed = sum(bool(row["issues"]) for row in runs)

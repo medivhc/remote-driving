@@ -180,6 +180,7 @@ def main():
     parser.add_argument("--seed", type=int, action="append")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--list", action="store_true")
+    parser.add_argument("--archive", action="store_true", help="include raw traces.zip in report")
     opts = parser.parse_args()
     matrix = tomllib.loads(opts.matrix.read_text())
     jobs = select(matrix, opts.cases, opts.seed or matrix["seeds"])
@@ -202,6 +203,9 @@ def main():
         print(f"{now()} [{i}/{len(jobs)}] {name}", flush=True)
         run(matrix, case, seed, dest / name)
     print("Completed at", now(), flush=True)
+    from lab_report import report
+    if report(dest, dest/"report", opts.archive):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

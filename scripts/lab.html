@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>弱网模拟评测 · 远程驾驶视频</title>
+<style>
+:root{--bg:#f3f5f8;--card:white;--ink:#14283e;--muted:#50687a;--line:#dbe3e9;--teal:#08766f;--alert:#ae4523;--blue:#3260ad}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 "Noto Sans CJK SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1280px;margin:auto;padding:32px 4% 64px}
+h1,h2,p{margin:0}h1{font-size:clamp(24px,3vw,36px);letter-spacing:.02em;margin:8px 0}
+h2{font-size:20px}p,small{color:var(--muted)}.kicker{color:var(--teal);font-weight:bold;letter-spacing:2px}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+button,select{font:inherit;color:inherit;cursor:pointer;border-radius:7px;background:var(--card);padding:7px 12px;border:1px solid #bbc9d2}
+button:hover,select:hover{border-color:var(--teal);color:var(--teal)}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:24px 0}
+.cards article,section{background:var(--card);border-radius:12px;border:1px solid var(--line);padding:18px}
+.cards article{display:grid;gap:3px}.cards b{font-size:27px}.cards small{font-size:12px}
+section{padding:24px;margin:18px 0}section>p{margin:8px 0 16px}.scroll{overflow:auto}
+table{font:inherit;width:100%;border-collapse:collapse;text-align:right;white-space:nowrap}
+th,td{padding:8px;border-bottom:1px solid #e9eef3}th{color:var(--muted);font-size:12px;font-weight:500;background:#f7f9fb}
+tr:last-child td{border:none}th:first-child,td:first-child{text-align:left}
+td button{background:none;border:none;color:var(--blue);padding:0;text-align:left;font-weight:500}
+tbody tr:hover,tr.current{background:#f0f8f7}.bar{background:#e0ecec;height:5px;border-radius:3px;width:72px;display:inline-block;vertical-align:middle;margin-right:10px;overflow:hidden}
+.bar i{background:var(--teal);height:100%;display:block}.warn{color:var(--alert)}.good{color:var(--teal)}.quiet{color:var(--muted);font-size:13px}
+.actions,.legend{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.actions{justify-content:space-between;margin:0 0 12px}.legend{margin:18px 0 8px;gap:18px;color:var(--muted);font-size:13px}
+.key:before{content:"";display:inline-block;width:11px;height:11px;background:var(--key);border-radius:2px;margin-right:5px}
+#plot{min-width:760px}svg{display:block;width:100%}svg text{font:13px sans-serif;fill:var(--muted)}
+#focus{padding:12px 14px;background:#f0f5fa;border-radius:6px;margin:8px 0 18px;font-size:13px;min-height:44px}
+#issues{padding-top:10px;font-size:13px}footer{font-size:13px;color:var(--muted);margin-top:16px}
+#detail{scroll-margin-top:15px}#detail h2{margin:4px 0}#caption{font-size:14px}.metric{color:var(--teal);font-weight:bold}
+@media(max-width:760px){main{padding:20px 12px}.cards{grid-template-columns:repeat(2,1fr);gap:8px}.cards article,section{padding:13px}.cards b{font-size:22px}table{font-size:13px}button,select{max-width:100%}}
+@media print{@page{size:A4;margin:12mm}body{font-size:10px;background:white}main{padding:0}h1{font-size:22px}h2{font-size:15px}section{padding:8px 0;border:0;margin:8px 0}.cards{margin:10px 0;gap:6px}.cards article{padding:7px}.cards b{font-size:16px}.cards small,.quiet,#issues,#caption,.legend,footer{font-size:10px}td,th{font-size:10px;padding:4px}.bar{width:40px}.scroll{overflow:visible}.controls,#print,#focus{display:none}#detail{break-before:page}#plot{min-width:0}*{print-color-adjust:exact}}
+</style>
+<main>
+<header><div><div class="kicker">REMOTE DRIVING　/　网络实验</div><h1>弱网下的画面连续性与停车响应</h1><p id="meta"></p></div>
+<button id="print" onclick="window.print()">打印当前报告</button></header>
+<div class="cards" id="cards"></div>
+<section>
+<h2>场景对照</h2>
+<p>点击场景查看逐秒数据。FPS 包含停帧时间，P95 只统计已提交显示的前视画面。停帧占比按连续 250 ms 没有新画面后的超出时间计算。最长间隔取测试窗口内最差一轮。</p>
+<div class="scroll"><table><thead><tr><th>场景</th><th>主视角 FPS</th><th>P95 / ms</th><th>停帧占比</th><th>最长间隔 / ms</th><th>制动轮数</th><th>最慢恢复 / ms</th><th>复核</th></tr></thead><tbody id="cases"></tbody></table></div>
+<div id="issues"></div>
+</section>
+<section id="detail">
+<div class="actions"><h2 id="heading"></h2><div class="controls"><select id="scenario" aria-label="场景"></select> <select id="seed" aria-label="随机种子"></select></div></div>
+<p id="caption"></p>
+<div class="legend"><span class="key" style="--key:#e6eef8">预热</span><span class="key" style="--key:#fdf1e3">测试窗口</span><span class="key" style="--key:#dcefe9">恢复观察</span><span>虚线标示制动、停稳及恢复后的首帧</span></div>
+<div class="scroll"><div id="plot"></div></div>
+<div id="focus" aria-live="polite"></div>
+<div class="scroll"><table><thead><tr><th>种子</th><th>主视角 FPS</th><th>P95 / ms</th><th>降档 / ms</th><th>制动 / ms</th><th>停稳 / ms</th><th>首帧 / ms</th><th>指令年龄 / ms</th><th>画面年龄 / ms</th></tr></thead><tbody id="runs"></tbody></table></div>
+<p class="quiet">降档、制动和停稳从测试窗口开始计时。首帧从恢复阶段开始计时，只认恢复后采集并提交的画面。两列年龄取自车端首次进入制动的采样点。无事件或无有效帧时显示 —。</p>
+</section>
+<footer>车端模拟器与控制端分别经独立 UDP 代理连接云中继。视频使用 H.264，传输使用 QUIC，SDL2 离屏提交为时延终点。停车后场景变化变小，转发流量会随之下降。结果仅适用于本次同机仿真，不能用于实车安全认证。</footer>
+</main>
+<script type="application/json" id="data">__LAB_DATA__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const {cases,runs,ticks,meta}=JSON.parse($("data").textContent);
+function fmt(x,n=0){return x==null?"—":Number(x).toFixed(n)}
+function esc(x){const node=document.createElement("span");node.textContent=x;return node.innerHTML}
+const count=(k)=>runs.filter(r=>r[k]!=null).length;
+const failures=runs.filter(r=>r.issues);
+$("meta").textContent=[meta.started.slice(0,10),meta.system,meta.arch,meta.revision?.slice(0,7), "Rust · Release"].filter(Boolean).join("　/　");
+const cards=[
+ ["实测轮次",runs.length,cases.length+" 个独立场景"],
+ ["测试窗口内前视帧",runs.reduce((a,r)=>a+r.n,0).toLocaleString(),"采集至 SDL 提交"],
+ ["进入制动",count("brake_ms")+" / "+runs.length,"包含按设计触发的停车"],
+ ["恢复后出图",count("fresh_ms")+" / "+runs.length,"要求恢复后重新采集"]
+];
+$("cards").innerHTML=cards.map(([label,value,note])=>'<article><p>'+label+'</p><b>'+value+'</b><small>'+note+'</small></article>').join("");
+const reasons={normal_service:"基线画面或驾驶状态未达标",precondition:"未在运动中开始",lease:"驾驶权异常",guard:"驾驶状态超限",no_fresh_frame:"未恢复新帧",stop_not_latched:"未锁定停车",stop_missing:"未确认停车",late_brake:"制动偏晚",deadline:"截止期超限",reconnect:"未建立新会话",adaptation:"降档或纠错异常"};
+$("issues").textContent=failures.length?"需复核　"+failures.map(r=>r.case+" / "+r.seed+" "+r.issues.split(",").map(k=>reasons[k]||k).join("、")).join("　·　"):"本批次未检出自动检查异常。弱网观察项单独评估连续性。";
+$("issues").className=failures.length?"warn":"good";
+for(const c of cases){
+  const tr=$("cases").insertRow();
+  tr.dataset.id=c.case;
+  tr.innerHTML='<td><button>'+esc(c.title)+'</button></td><td><span class="bar"><i style="width:'+Math.min(100,c.fps/30*100)+'%"></i></span>'+fmt(c.fps,2)+'</td><td>'+fmt(c.p95_ms)+'</td><td class="'+(c.freeze_pct>10?'warn':'')+'">'+fmt(c.freeze_pct,1)+'%</td><td>'+fmt(c.gap_ms)+'</td><td>'+c.stops+' / '+c.runs+'</td><td>'+fmt(c.fresh_max_ms)+'</td><td class="'+(c.issues?'warn':'quiet')+'">'+(c.issues?c.issues+' 轮':'—')+'</td>';
+  tr.querySelector("button").onclick=()=>{choose(c.case);$("detail").scrollIntoView({behavior:"smooth"})};
+  $("scenario").add(new Option(c.title,c.case));
+}
+function choose(id){
+  $("scenario").value=id;
+  $("seed").replaceChildren();
+  for(const r of runs.filter(r=>r.case==id))$("seed").add(new Option("种子 "+r.seed,r.seed));
+  for(const tr of $("cases").rows)tr.classList.toggle("current",tr.dataset.id==id);
+  draw();
+}
+function draw(){
+ const id=$("scenario").value,seed=$("seed").value;
+ const c=cases.find(c=>c.case==id),group=runs.filter(r=>r.case==id),run=group.find(r=>r.seed==seed);
+ const rows=ticks.filter(r=>r.case==id && r.seed==seed);
+ const side=run.link=="vehicle"?"up":"down";
+ $("heading").textContent=c.title+"　/　"+seed;
+ $("caption").textContent=(side=="up"?"车端至云端":"云端至控制端")+"　·　视频方向收包 "+run[side+"_rx"]+"　·　主动丢弃 "+run[side+"_loss"]+"　·　排队溢出 "+run[side+"_overflow"]+"　·　阻断 "+run[side+"_blocked"]+"　·　跨阶段最长间隔 "+fmt(run.across_gap_ms)+" ms";
+ $("runs").innerHTML=group.map(r=>'<tr class="'+(r===run?'current':'')+'"><td>'+r.seed+'</td><td>'+fmt(r.fps,2)+'</td>'+["p95_ms","cut_ms","brake_ms","zero_ms","fresh_ms","stop_command_ms","stop_view_ms"].map(k=>'<td>'+fmt(r[k])+'</td>').join("")+'</tr>').join("");
+ const width=1030,left=140,end=rows.at(-1).end_ms,x=t=>left+(width-left-12)*t/end;
+ const axes=[["主视角 FPS","fps",Math.max(32,...rows.map(r=>r.fps)),"#08766f"],["前视 P95 · ms","p95_ms",Math.max(200,...rows.map(r=>r.p95_ms)),"#3767aa"],["有效指令 · 次/s","accepted_hz",Math.max(52,...rows.map(r=>r.accepted_hz)),"#805d98"],["末速 · km/h","end_speed_kmh",20,"#a6481a"]];
+ let svg='<svg viewBox="0 0 1030 403" role="img" aria-label="画面、有效指令与车辆末速分段图">';
+ for(const r of rows)svg+='<rect x="'+x(r.begin_ms)+'" y="24" width="'+(x(r.end_ms)-x(r.begin_ms))+'" height="348" fill="'+({warm:"#e6eef8",test:"#fdf1e3",recovery:"#dcefe9"})[r.phase]+'"/>';
+ axes.forEach(([label,key,max,color],j)=>{
+   const y=104+87*j;
+   svg+='<text x="0" y="'+(y-45)+'">'+label+'</text><text x="0" y="'+(y-24)+'">0 – '+fmt(max)+'</text><path d="M140 '+y+' H1018" stroke="#bac9d2"/>';
+   for(const r of rows){
+     const val=r[key],w=x(r.end_ms)-x(r.begin_ms),h=val/max*69;
+     if(val==null){svg+='<text x="'+(x(r.begin_ms)+w/2)+'" y="'+(y-10)+'" text-anchor="middle">—</text>';continue}
+     svg+='<rect rx="2" x="'+(x(r.begin_ms)+w*.11)+'" y="'+(y-h)+'" width="'+w*.78+'" height="'+h+'" fill="'+color+'"/>';
+   }
+ });
+ for(let t=0;t<=end;t+=end>22000?3000:2000)svg+='<text x="'+x(t)+'" y="394" text-anchor="middle">'+(t/1000)+'s</text>';
+ let prior=0;
+ const markers=[[run.brake_ms,run.begin_ms,"制动"],[run.zero_ms,run.begin_ms,"停稳"],[run.fresh_ms,run.end_ms,"首帧"]];
+ for(const [offset,base,label] of markers.filter(m=>m[0]!=null).sort((a,b)=>a[1]+a[0]-b[1]-b[0])){
+   const xx=x(offset+base),align=Math.max(prior+38,Math.min(988,xx));
+   svg+='<path d="M'+xx+' 22 V372" stroke="#20354b" stroke-width="1.2" stroke-dasharray="4,4"/><text x="'+align+'" y="16" text-anchor="middle">'+label+'</text>';prior=align;
+ }
+ for(const [i,r] of rows.entries())svg+='<rect class="target" data-n="'+i+'" y="24" height="348" width="'+(x(r.end_ms)-x(r.begin_ms))+'" x="'+x(r.begin_ms)+'" fill="#223c51" opacity="0"/>';
+ $("plot").innerHTML=svg+'</svg>';
+ function inspect(i){
+   const r=rows[i];
+   $("focus").textContent=r.begin_ms/1000+"–"+r.end_ms/1000+" s　｜　"+fmt(r.fps,1)+" FPS　·　P95 "+fmt(r.p95_ms)+" ms　·　停帧 "+fmt(r.freeze_pct,1)+"%　·　有效指令 "+fmt(r.accepted_hz,1)+" 次/s　·　末速 "+fmt(r.end_speed_kmh,1)+" km/h　·　转发 "+fmt(r[side+"_tx_kbps"])+" kbps";
+   for(const el of $("plot").querySelectorAll(".target"))el.style.opacity=el.dataset.n==i?".09":"0";
+ }
+ for(const el of $("plot").querySelectorAll(".target"))el.onpointerenter=()=>inspect(el.dataset.n);
+ inspect(rows.findIndex(r=>r.phase=="test"));
+}
+$("scenario").onchange=()=>choose($("scenario").value);
+$("seed").onchange=draw;
+choose(cases.find(c=>c.case=="mixed")?.case||cases[0].case);
+</script>
+</html>

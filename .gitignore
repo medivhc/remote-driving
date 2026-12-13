@@ -7,3 +7,5 @@
 *.srl
 *.log
 
+
+__pycache__/
