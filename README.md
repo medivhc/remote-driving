@@ -6,7 +6,7 @@ Linux 车端渲染可驾驶的封闭场地，将四路 H.264 视频经 QUIC 云�
 
 ![三端联调时的 SDL 控制台](docs/console.png)
 
-[三端设计与协议](docs/design.md) · [实测报告](docs/report.md) · [弱网配置](configs/netem.toml)
+[三端设计与协议](docs/design.md) · [弱网实验报告](docs/lab/README.md) · [模拟器设计](docs/lab/design.md) · [早期联调报告](docs/report.md)
 
 ## 在 Linux 上运行
 
@@ -66,6 +66,25 @@ SDL_VIDEODRIVER=dummy ./scripts/demo.sh normal --demo --seconds 8 --screenshot l
 ## Windows 构建
 
 在装有 MSVC C++ 工具、Rust MSVC、CMake 和 NASM 的 Windows x64 主机上运行 `.\scripts\windows.ps1`。该路径通过 Cargo 的 `bundled` 特性构建 SDL2。另一条已验证编译的路径是 Linux 交叉编译，需要 `rustup target add x86_64-pc-windows-gnu`、MinGW-w64 POSIX 和 SDL2 的官方 MinGW 开发包。将 `SDL2_MINGW` 指向解压后含 `x86_64-w64-mingw32` 的目录，执行 `scripts/cross-windows.sh`。生成目录是 `dist/windows/`，证书按上表单独部署。
+
+## 弱网实验室
+
+Linux 上用 Python 3.11 以上版本运行，无需修改系统网络或安装 Python 第三方包。每轮独立启动三端和两套 Rust UDP 代理，车云、云控链路可以分别设置带宽、单向时延、排队、丢包、乱序、复制和中断。实验只操作本机模拟车辆。
+
+~~~bash
+# 对网络模拟器做独立收发校准
+python3 scripts/lab_calibrate.py
+
+# 快速比较基线与车端下行中断
+python3 scripts/lab.py base downcut --seed 101
+
+# 一次跑完 18 个场景和 3 个种子，生成离线报告与原始测量包
+python3 scripts/lab.py --archive
+~~~
+
+每批次写入单独的 logs/lab-* 目录。在其 report 子目录打开 index.html 逐轮查看曲线。发生指标未达标时仍会写出报告并返回非零退出码。此次实测保留了基线帧率未达标的轮次。
+
+[中文评测与结论](docs/lab/README.md) · [PDF](docs/lab/report.pdf) · [逐轮 CSV](docs/lab/runs.csv) · [自定义场景与统计口径](docs/lab/design.md) · [默认矩阵](configs/lab.toml)
 
 ## 测试与观测
 
