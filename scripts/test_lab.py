@@ -86,6 +86,12 @@ class Acceptance(unittest.TestCase):
         row.update(case="loss1", fps=24, freeze_pct=0, brake_ms=None, issues="guard")
         self.assertEqual(targets(row), ["guard"])
 
+    def test_no_repeated_cuts_for_uncongested_asymmetric_path(self):
+        row = dict(case="slowup", issues="", up_overflow=0, up_loss=0, down_overflow=0,
+                   down_loss=0, min_tier=1)
+        self.assertIn("propagation", targets(row))
+        self.assertEqual(targets(dict(row, case="slowdown", min_tier=2)), [])
+
     def test_brake_and_reconnect_are_independent(self):
         row = dict(case="reconnect", issues="", brake_ms=300, fresh_ms=2000)
         self.assertEqual(targets(row), [])

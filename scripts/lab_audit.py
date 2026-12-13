@@ -30,6 +30,11 @@ def targets(row):
             issues.append("height")
     if name in MOTION and (row["min_tier"] > 1 or row["brake_ms"] is None):
         issues.append("monitor_only")
+    # The two fixed-delay cases have a 135 ms RTT and no configured loss.
+    # A tier stop on an uncongested path needs review even if braking worked.
+    if name in ("slowup", "slowdown") and row["min_tier"] < 2 and not any(
+            row[k] for k in ("up_overflow", "up_loss", "down_overflow", "down_loss")):
+        issues.append("propagation")
     if name in INTERRUPTIONS:
         if row["brake_ms"] is None or row["brake_ms"] > 300:
             issues.append("brake_300")
