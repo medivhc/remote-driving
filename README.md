@@ -84,7 +84,7 @@ python3 scripts/lab.py --archive
 
 每批次写入单独的 logs/lab-* 目录。在其 report 子目录打开 index.html 逐轮查看曲线。发生指标未达标时仍会写出报告并返回非零退出码。此次实测保留了基线帧率未达标的轮次。
 
-[中文评测与结论](docs/lab/README.md) · [PDF](docs/lab/report.pdf) · [逐轮 CSV](docs/lab/runs.csv) · [自定义场景与统计口径](docs/lab/design.md) · [默认矩阵](configs/lab.toml)
+[中文评测与结论](docs/lab/README.md) · [下一版改进方案](docs/lab/improvement-plan.md) · [PDF](docs/lab/report.pdf) · [逐轮 CSV](docs/lab/runs.csv) · [自定义场景与统计口径](docs/lab/design.md) · [默认矩阵](configs/lab.toml)
 
 ## 测试与观测
 
