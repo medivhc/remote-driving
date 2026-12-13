@@ -1,0 +1,22 @@
+listen = "127.0.0.1:5543"
+upstream = "127.0.0.1:5443"
+seed = 42
+
+[[stages]]
+at_ms = 0
+up_kbps = 6000
+rtt_ms = 50
+loss_percent = 0.0
+
+[[stages]]
+at_ms = 5000
+up_kbps = 6000
+rtt_ms = 50
+loss_percent = 0.0
+blackout = true
+
+[[stages]]
+at_ms = 11500
+up_kbps = 6000
+rtt_ms = 50
+loss_percent = 0.0

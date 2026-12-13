@@ -95,7 +95,7 @@ def check(label, profile, seconds, *args):
             views = list(map(int, re.search(r"frames=\[(.*?)\]", summary)[1].split(",")))
             expect(fps >= 28 and min(views) >= 90 and 0 < p95 <= 180
                    and "mode=Driving" in summary, "baseline below target")
-        elif label in ("freeze", "outage", "weak"):
+        elif label in ("freeze", "outage", "weak", "reconnect"):
             expect("mode=Stopping speed_cms=0" in summary, "failed to stop")
             detail = next(line for line in vehicle.splitlines() if "mode=Stopping" in line)
             print(" ", detail, flush=True)
@@ -107,7 +107,7 @@ def check(label, profile, seconds, *args):
                 view = int(re.search(r"view_ms=(\d+)", detail)[1])
                 expect(age <= 260 and (age >= 250 or view >= 350),
                        "neither watchdog nor display deadline met")
-            if label in ("weak","outage"):
+            if label in ("weak", "outage", "reconnect"):
                 expect("live=false" in output, "blackout missing")
                 # Offline samples contain the last known telemetry, not a new state.
                 after = output.rsplit("live=false", 1)[1].partition("\n")[2]
@@ -117,6 +117,11 @@ def check(label, profile, seconds, *args):
                 vehicle_after_stop = vehicle.partition("mode=Stopping")[2]
                 expect("mode=Driving" not in after and "mode=Driving" not in vehicle_after_stop
                        and "lease granted" not in vehicle_after_stop, "automatic restart")
+            if label == "reconnect":
+                epochs = re.findall(r"stream ready epoch=(\d+)", output)
+                expect(len(set(epochs)) >= 2, "expected a new QUIC session")
+                expect("vehicle offline" in output and "mode=Stopping" in after,
+                       "vehicle did not reconnect in the stopped state")
             if label == "weak":
                 expect("tier=1" in vehicle and "parity=2" in vehicle, "no downgrade or FEC")
                 samples = [(int(ms), int(n)) for ms, n in
@@ -149,6 +154,7 @@ if __name__ == "__main__":
         "identity": ("normal", 4),
         "outage": ("outage", 12),
         "weak": ("netem", 29),
+        "reconnect": ("reconnect", 21),
     }
     parser = argparse.ArgumentParser()
     parser.add_argument("cases", nargs="*", help=", ".join(cases))

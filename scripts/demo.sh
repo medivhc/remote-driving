@@ -5,8 +5,8 @@ export RUST_LOG="${RD_LOG:-info}"
 profile=${1:-normal}
 if [[ $# -gt 0 ]]; then shift; fi
 case "$profile" in
-  local|normal|netem|outage) ;;
-  *) echo 'usage: scripts/demo.sh [normal|netem|outage|local] [console options]' >&2; exit 2 ;;
+  local|normal|netem|outage|reconnect) ;;
+  *) echo 'usage: scripts/demo.sh [normal|netem|outage|reconnect|local] [console options]' >&2; exit 2 ;;
 esac
 if [[ -x bin/cloud ]]; then B=bin; else scripts/build.sh; B=target/release; fi
 if [[ ! -s certs/ca.pem ]]; then scripts/certs.sh; fi
