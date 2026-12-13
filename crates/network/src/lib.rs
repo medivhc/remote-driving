@@ -98,6 +98,35 @@ pub fn plan(budget: u32, loss: u16) -> Plan {
         aux,
     }
 }
+/// QUIC's minimum RTT may predate a route change. A fixed increase that
+/// persists after the first cut is not evidence of continuing queue growth.
+#[derive(Default)]
+struct DelayFloor {
+    position: [u16; 2],
+    count: u8,
+    last: u64,
+}
+impl DelayFloor {
+    fn sample(&mut self, now: u64, path: [u16; 2], clean: bool) -> [u16; 2] {
+        if !clean || path[0].max(path[1]) <= 40 {
+            *self = Self::default();
+            return [0; 2];
+        }
+        let changed = (0..2).any(|i| path[i].abs_diff(self.position[i]) > 12);
+        if self.count == 0 || changed || now.saturating_sub(self.last) > 500 {
+            self.position = path;
+            self.count = 0;
+        }
+        self.last = now;
+        self.count = self.count.saturating_add(1);
+        if self.count < 3 {
+            [0; 2]
+        } else {
+            self.position
+        }
+    }
+}
+
 pub struct Controller {
     limit: u32,
     pub budget: u32,
@@ -106,6 +135,7 @@ pub struct Controller {
     stable: u8,
     last_cut: u64,
     delay_count: u8,
+    floor: DelayFloor,
 }
 impl Controller {
     pub fn new(kbps: u32) -> Self {
@@ -118,6 +148,7 @@ impl Controller {
             stable: 0,
             last_cut: 0,
             delay_count: 0,
+            floor: Default::default(),
         }
     }
     /// Feedback has two independent QUIC paths plus the end-to-end control RTT.
@@ -146,12 +177,25 @@ impl Controller {
         } else {
             up.rtt_ms
         };
-        let queue = up.queue_ms.max(down.queue_ms);
         let backlog = up.backlog_bytes.max(down.backlog_bytes);
         let busy = backlog > 12288 || down.shed > 0;
         let late = self.rtt >= 200;
+        // A late control path, a drop or active backlog cancels the correction.
+        // Never apply a path correction to the guard or to the control RTT.
+        let floor = self.floor.sample(
+            now,
+            [up.queue_ms, down.queue_ms],
+            two_hops && loss == 0 && !busy && !late && report.rtt_ms > 0,
+        );
+        let queue = up
+            .queue_ms
+            .saturating_sub(floor[0])
+            .max(down.queue_ms.saturating_sub(floor[1]));
+        let transit = report
+            .queue_ms
+            .saturating_sub(floor[0].saturating_add(floor[1]));
         let delayed = if two_hops {
-            busy || queue > 40 || report.queue_ms > 44
+            busy || queue > 40 || transit > 44
         } else {
             report.queue_ms > 55
         };
@@ -163,7 +207,11 @@ impl Controller {
         let overflow =
             loss > 50 && (!two_hops || busy || queue > 20 || report.queue_ms > 25 || late);
         let congested = self.delay_count >= 2 || overflow;
-        let mut reason = "hold";
+        let mut reason = if floor == [0; 2] {
+            "hold"
+        } else {
+            "stable_path"
+        };
         if congested {
             self.stable = 0;
             if self.last_cut == 0 || now.saturating_sub(self.last_cut) >= 380 {
@@ -294,6 +342,66 @@ mod tests {
         assert_eq!(before.aux, after.aux);
         assert_eq!((before.parity, after.parity), (1, 2));
         assert_eq!(c.protected(Protection::Adaptive).parity, 0);
+    }
+    #[test]
+    fn constant_propagation_does_not_cascade_into_monitor_only() {
+        for (first, second, delay) in [(93, 1, 110), (92, 1, 4), (1, 94, 112)] {
+            let mut c = Controller::new(6000);
+            let report = Feedback {
+                rtt_ms: 140,
+                queue_ms: delay,
+                downlink: Hop {
+                    queue_ms: second,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let up = Hop {
+                queue_ms: first,
+                ..Default::default()
+            };
+            for i in 1..=18 {
+                c.update(i * 200, report, up, 2800, true);
+                assert!(c.current().tier >= 3);
+            }
+            assert_eq!(
+                c.update(
+                    3800,
+                    Feedback {
+                        loss_permille: 80,
+                        ..report
+                    },
+                    up,
+                    2800,
+                    true
+                ),
+                "overflow"
+            );
+            for i in 20..=27 {
+                c.update(
+                    i * 200,
+                    Feedback {
+                        rtt_ms: 230,
+                        ..report
+                    },
+                    up,
+                    2800,
+                    true,
+                );
+            }
+            assert_eq!(c.current().tier, 1);
+        }
+    }
+    #[test]
+    fn growing_delays_and_gaps_do_not_create_a_false_floor() {
+        let mut floor = DelayFloor::default();
+        for i in 0..5 {
+            assert_eq!(floor.sample(i * 200, [50 + 15 * i as u16, 0], true), [0, 0]);
+        }
+        assert_eq!(floor.sample(1000, [111, 0], true), [0, 0]);
+        assert_eq!(floor.sample(1200, [109, 0], true), [110, 0]);
+        assert_eq!(floor.sample(1800, [110, 0], true), [0, 0]);
+        assert_eq!(floor.sample(2000, [110, 0], false), [0, 0]);
     }
     #[test]
     fn down_fast_then_recover() {
