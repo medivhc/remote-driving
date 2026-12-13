@@ -10,13 +10,28 @@ pub struct Pending {
     pub bytes: usize,
     pub left: usize,
     pub count: usize,
+    spread_short: bool,
 }
 
 impl Pending {
-    pub fn new(header: Header, packets: Vec<Bytes>) -> Self {
+    pub fn new(header: Header, mut packets: Vec<Bytes>, interleave: bool) -> Self {
+        let stride = GROUP + usize::from(header.parity);
+        let protect = interleave && header.parity > 0;
+        let spread_short =
+            protect && packets.len() <= stride && packets.first().is_some_and(|p| p.len() <= 600);
+        // A very short final group and all its parity can otherwise share
+        // a single QUIC packet. Transpose groups before allocating serials.
+        if protect && packets.len() > stride {
+            let mut ordered = Vec::with_capacity(packets.len());
+            for i in 0..stride {
+                ordered.extend(packets[i..].iter_mut().step_by(stride).map(std::mem::take));
+            }
+            packets = ordered;
+        }
         let bytes = packets.iter().map(|p| p.len() + 48).sum();
         Self {
             header,
+            spread_short,
             count: packets.len(),
             packets: packets.into(),
             bytes,
@@ -92,6 +107,11 @@ impl Pacer {
             }
             p.left -= n + 48;
             self.charge(now, n + 48, lane.kbps);
+            if p.spread_short && !p.packets.is_empty() {
+                // A single small group has no other groups to interleave.
+                // Give Quinn a scheduling opportunity between redundant shards.
+                self.due_us = self.due_us.max(now + 1000);
+            }
             if p.packets.is_empty() {
                 if h.key {
                     t.last_key = h.capture_ms;
@@ -125,6 +145,46 @@ pub struct Lane<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn short_idr_tail_survives_any_three_consecutive_missing_datagrams() {
+        // Four full groups + a 140 byte group from the loss1-505 capture.
+        let data: Vec<u8> = (0..33420).map(|i| (i % 251) as u8).collect();
+        let h = Header {
+            frame: 1,
+            key: true,
+            parity: 2,
+            ..Default::default()
+        };
+        let parts = media::split(h, &data, &mut 0).unwrap();
+        let before = Pending::new(h, parts.clone(), false);
+        let after = Pending::new(h, parts, true);
+        assert_eq!((before.count, after.count), (43, 43));
+        assert_eq!(before.bytes, after.bytes);
+        let receive = |p: &Pending, lost: usize| {
+            let mut q = media::Reorder::default();
+            for (idx, b) in p.packets.iter().enumerate() {
+                if !(lost..lost + 3).contains(&idx) {
+                    q.push(Header::read(b).unwrap(), b, 0);
+                }
+            }
+            q.next(60, 25).map(|x| x.1)
+        };
+        assert!(receive(&before, 40).is_none());
+        for i in 0..=40 {
+            assert_eq!(receive(&after, i).as_deref(), Some(data.as_slice()));
+        }
+    }
+    #[test]
+    fn space_short_single_groups_only_when_enabled() {
+        let h = Header {
+            frame: 1,
+            parity: 1,
+            ..Default::default()
+        };
+        let parts = media::split(h, &[8; 60], &mut 0).unwrap();
+        assert!(Pending::new(h, parts.clone(), true).spread_short);
+        assert!(!Pending::new(h, parts, false).spread_short);
+    }
     #[test]
     fn bounded_credit_and_rate() {
         let mut p = Pacer::default();

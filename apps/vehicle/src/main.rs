@@ -114,6 +114,7 @@ fn video(state: Shared) -> Result<()> {
     let mut epoch = 0;
     let mut pacer = Pacer::default();
     let paced = transport::enabled("RD_PACING");
+    let interleave = transport::enabled("RD_INTERLEAVE");
     let shed = transport::enabled("RD_AUX_SHED");
     loop {
         let (current, conn, plan, car, origin, keys) = {
@@ -248,7 +249,7 @@ fn video(state: Shared) -> Result<()> {
             };
             event("encoded", h, raw.len(), time_us);
             let packets = media::split(h, &raw, &mut 0)?;
-            let pending = Pending::new(h, packets);
+            let pending = Pending::new(h, packets, interleave);
             let limit = conn.max_datagram_size().unwrap_or(0);
             if (!key && t.broken)
                 || pending.packets.iter().any(|p| p.len() > limit)
