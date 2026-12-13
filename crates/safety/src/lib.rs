@@ -14,6 +14,9 @@ pub struct Guard {
     pub mode: Mode,
     pub lease: Option<u64>,
     last_seq: u64,
+    pub accepted_frame: u64,
+    pub accepted_camera: u8,
+    pub stop_flags: u16,
     last_cmd: u64,
     last_capture: Option<u64>,
     frames: [VecDeque<(u64, u64)>; 4],
@@ -30,6 +33,9 @@ impl Guard {
         self.lease = Some(lease);
         self.last_cmd = now;
         self.last_seq = 0;
+        self.accepted_frame = 0;
+        self.accepted_camera = 0;
+        self.stop_flags = 0;
         self.last_capture = None;
         true
     }
@@ -44,15 +50,24 @@ impl Guard {
         }
     }
     pub fn disconnected(&mut self) {
-        self.stop(false);
+        self.halt(stop::DISCONNECT);
         self.ticks.clear();
         self.frames.iter_mut().for_each(|f| f.clear());
     }
     pub fn stop(&mut self, emergency: bool) {
-        if emergency {
-            self.mode = Mode::Emergency
+        self.halt(if emergency {
+            stop::EMERGENCY
+        } else {
+            stop::RELEASE
+        })
+    }
+    fn halt(&mut self, reasons: u16) {
+        if reasons & stop::EMERGENCY != 0 {
+            self.mode = Mode::Emergency;
+            self.stop_flags |= stop::EMERGENCY;
         } else if self.lease.is_some() && self.mode != Mode::Emergency {
-            self.mode = Mode::Stopping
+            self.mode = Mode::Stopping;
+            self.stop_flags = reasons;
         }
         self.lease = None;
         self.input = Input::default();
@@ -62,7 +77,14 @@ impl Guard {
         if speed <= 0.001 && matches!(self.mode, Mode::Emergency | Mode::Stopping) {
             self.mode = Mode::Monitor;
             self.last_capture = None;
+            self.last_seq = 0;
+            self.accepted_frame = 0;
+            self.accepted_camera = 0;
+            self.stop_flags = 0;
         }
+    }
+    pub fn accepted_sequence(&self) -> u64 {
+        self.last_seq
     }
     pub fn command_age(&self, now: u64) -> u64 {
         now.saturating_sub(self.last_cmd)
@@ -81,12 +103,19 @@ impl Guard {
         {
             return false;
         }
-        if now.saturating_sub(self.last_cmd) >= WATCHDOG_MS || !c.input.enabled {
-            self.stop(false);
+        let mut reasons = 0;
+        if self.command_age(now) >= WATCHDOG_MS {
+            reasons |= stop::COMMAND
+        }
+        if !c.input.enabled {
+            reasons |= stop::RELEASE
+        }
+        if reasons != 0 {
+            self.halt(reasons);
             return false;
         }
         if c.input.reverse != reverse && speed > 0.001 {
-            self.stop(false);
+            self.halt(stop::SHIFT);
             return false;
         }
         if c.camera != u8::from(c.input.reverse) {
@@ -99,12 +128,14 @@ impl Guard {
             return false;
         };
         if now.saturating_sub(capture) >= FRAME_MAX_MS {
-            self.stop(false);
+            self.halt(stop::VIEW);
             return false;
         }
         self.last_capture = Some(capture);
         self.last_cmd = now;
         self.last_seq = c.seq;
+        self.accepted_frame = c.frame;
+        self.accepted_camera = c.camera;
         self.input = c.input;
         if self.mode == Mode::Armed {
             self.mode = Mode::Driving;
@@ -114,12 +145,20 @@ impl Guard {
     /// Called every 10 ms, including during reconnect and renderer failure.
     pub fn step(&mut self, now: u64, tier: u8, distance: f32, reverse: bool) -> Input {
         let age = self.age(now);
-        if self.lease.is_some()
-            && (now.saturating_sub(self.last_cmd) >= WATCHDOG_MS
-                || tier < 2
-                || (self.last_capture.is_some() && age >= FRAME_MAX_MS))
-        {
-            self.stop(false)
+        if self.lease.is_some() {
+            let mut reasons = 0;
+            if self.command_age(now) >= WATCHDOG_MS {
+                reasons |= stop::COMMAND;
+            }
+            if tier < 2 {
+                reasons |= stop::TIER;
+            }
+            if self.last_capture.is_some() && age >= FRAME_MAX_MS {
+                reasons |= stop::VIEW;
+            }
+            if reasons != 0 {
+                self.halt(reasons);
+            }
         }
         if !matches!(self.mode, Mode::Driving | Mode::Limited) {
             self.limit = 0.;
@@ -143,7 +182,7 @@ impl Guard {
             Mode::Driving
         };
         if self.limit <= 0.01 {
-            self.stop(false);
+            self.halt(stop::CLEARANCE);
             return Input {
                 brake: 1000,
                 reverse,
@@ -186,6 +225,20 @@ mod tests {
         };
         assert!(g.command(c, 100, 0., false));
         (g, c)
+    }
+    #[test]
+    fn flags_and_last_receipt_are_latched_until_reset() {
+        let (mut g, c) = driving();
+        g.step(400, 1, 100., false);
+        assert_eq!(g.stop_flags, stop::COMMAND | stop::TIER | stop::VIEW);
+        g.disconnected();
+        assert_eq!(g.stop_flags, 7);
+        assert_eq!((g.accepted_sequence(), g.accepted_frame), (c.seq, c.frame));
+        g.reset(0.);
+        assert_eq!(
+            (g.stop_flags, g.accepted_sequence(), g.accepted_frame),
+            (0, 0, 0)
+        );
     }
     #[test]
     fn stale_duplicate_and_forged() {

@@ -102,7 +102,7 @@ pub fn server(cfg: &Config) -> Result<Endpoint> {
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_client_cert_verifier(verifier)
         .with_single_cert(certs(&cfg.certificate)?, key(&cfg.key)?)?;
-    tls.alpn_protocols = vec![b"drive/1".to_vec()];
+    tls.alpn_protocols = vec![b"drive/2".to_vec()];
     let mut sc = quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls)?));
     sc.transport_config(settings());
     Ok(Endpoint::server(sc, cfg.address)?)
@@ -133,7 +133,7 @@ pub fn client(cfg: &Config) -> Result<Endpoint> {
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_root_certificates(roots(cfg)?)
         .with_client_auth_cert(certs(&cfg.certificate)?, key(&cfg.key)?)?;
-    tls.alpn_protocols = vec![b"drive/1".to_vec()];
+    tls.alpn_protocols = vec![b"drive/2".to_vec()];
     let mut cc = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
     cc.transport_config(settings());
     let mut ep = Endpoint::client(

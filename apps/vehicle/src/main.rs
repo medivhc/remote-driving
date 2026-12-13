@@ -297,7 +297,7 @@ async fn session(mut link: Link, state: &Shared, bandwidth: u32) -> Result<()> {
                     Event::Revoked(l) if l==lease=>{s.guard.stop(false);lease=0}
                     Event::Stop(sid) if sid==epoch=>{s.guard.stop(true);link.send.try_send(Event::Stopped(epoch))?;}
                     Event::Reset(sid) if sid==epoch=>{let speed=s.car.speed;s.guard.reset(speed);}
-                    Event::Key(mask)=>s.keys|=mask,
+                    Event::Key(sid,mask) if sid==epoch=>s.keys|=mask,
                     _=>{}
                 }
             }
@@ -344,6 +344,9 @@ async fn session(mut link: Link, state: &Shared, bandwidth: u32) -> Result<()> {
                 let now=s.now();
                 let t=Telemetry{tick_ms:now,mode:s.guard.mode,speed_cms:(s.car.speed*100.)as u16,reverse:s.car.reverse,
                     limit_cms:(s.guard.limit*100.)as u16,view_ms:s.guard.age(now).min(65535)as u16,
+                    accepted_seq:s.guard.accepted_sequence(),accepted_frame:s.guard.accepted_frame,
+                    accepted_camera:s.guard.accepted_camera,stop_flags:s.guard.stop_flags,
+                    command_ms:if s.guard.accepted_sequence()==0{u16::MAX}else{s.guard.command_age(now).min(65535) as u16},
                     tier:s.plan.tier,loss_permille:ctrl.loss,budget_kbps:ctrl.budget,rtt_ms:ctrl.rtt,
                     distance_cm:(s.car.clearance()*100.)as u32};
                 s.guard.seen_tick(now);

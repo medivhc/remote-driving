@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use bytes::Bytes;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 pub const MAX_RECORD: usize = 4096;
 pub const CAMERAS: usize = 4;
 pub const TICK_MS: u64 = 20;
@@ -61,7 +61,7 @@ pub enum Event {
     Stop(u64),
     Stopped(u64),
     Reset(u64),
-    Key(u8),
+    Key(u64, u8),
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,14 +107,41 @@ pub struct Telemetry {
     pub reverse: bool,
     pub limit_cms: u16,
     pub view_ms: u16,
+    pub command_ms: u16,
+    pub accepted_seq: u64,
+    pub accepted_frame: u64,
+    pub accepted_camera: u8,
+    pub stop_flags: u16,
     pub tier: u8,
     pub loss_permille: u16,
     pub budget_kbps: u32,
     pub rtt_ms: u16,
     pub distance_cm: u32,
 }
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+/// Latched at the first stop transition. Conditions may coincide.
+pub mod stop {
+    pub const COMMAND: u16 = 1;
+    pub const VIEW: u16 = 2;
+    pub const TIER: u16 = 4;
+    pub const RELEASE: u16 = 8;
+    pub const DISCONNECT: u16 = 16;
+    pub const EMERGENCY: u16 = 32;
+    pub const SHIFT: u16 = 64;
+    pub const CLEARANCE: u16 = 128;
+}
+
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
+pub struct Hop {
+    pub rtt_ms: u16,
+    pub queue_ms: u16,
+    pub loss_permille: u16,
+    pub backlog_bytes: u32,
+    pub shed: u32,
+}
+
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
 pub struct Feedback {
+    pub downlink: Hop,
     pub received_kbps: u32,
     pub loss_permille: u16,
     pub rtt_ms: u16,

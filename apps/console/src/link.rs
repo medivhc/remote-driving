@@ -113,6 +113,7 @@ impl Stream {
         b.repaired = self.frames.iter().map(|q| q.repaired).sum();
         b.dropped = self.frames.iter().map(|q| q.skipped).sum();
         Feedback {
+            downlink: Hop::default(),
             received_kbps: b.rate,
             loss_permille: lost,
             rtt_ms: b.rtt,
@@ -162,7 +163,7 @@ async fn session(mut link: Link, state: &Shared) -> Result<()> {
                 let mask=stream.drain(state,start.elapsed().as_millis()as u64);
                 if fast_key && mask!=0 && epoch!=0 {
                     // Best effort. The periodic report is the fallback under backpressure.
-                    let _=link.send.try_send(Event::Key(mask));
+                    let _=link.send.try_send(Event::Key(epoch,mask));
                 }
             },
             data=link.control.read_datagram()=>{

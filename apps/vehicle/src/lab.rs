@@ -23,6 +23,9 @@ pub struct Sample {
     echo: u64,
     lock_us: u64,
     step_us: u64,
+    stop_flags: u16,
+    frame: u64,
+    seq: u64,
 }
 
 impl Sample {
@@ -36,6 +39,9 @@ impl Sample {
             budget: s.plan.budget,
             view: s.guard.age(ms),
             command: s.guard.command_age(ms),
+            stop_flags: s.guard.stop_flags,
+            frame: s.guard.accepted_frame,
+            seq: s.guard.accepted_sequence(),
             lease: s.guard.lease.is_some(),
             online: s.epoch != 0,
             accepted: s.accepted,
@@ -49,7 +55,7 @@ impl Sample {
 pub fn start(origin: Instant) -> Result<Option<SyncSender<Sample>>> {
     let Some(mut file) = transport::lab::trace(
         origin,
-        "ms,mode,speed_mps,tier,parity,budget_kbps,view_ms,command_ms,lease,online,accepted,echo_ms,lock_us,step_us",
+        "ms,mode,speed_mps,tier,parity,budget_kbps,view_ms,command_ms,lease,online,accepted,echo_ms,lock_us,step_us,stop_flags,accepted_frame,accepted_seq",
     )?
     else {
         return Ok(None);
@@ -60,7 +66,7 @@ pub fn start(origin: Instant) -> Result<Option<SyncSender<Sample>>> {
         .spawn(move || {
             for s in recv {
                 let row = format!(
-                    "{},{:?},{:.4},{},{},{},{},{},{},{},{},{},{},{}\n",
+                    "{},{:?},{:.4},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
                     s.ms,
                     s.mode,
                     s.speed,
@@ -74,7 +80,10 @@ pub fn start(origin: Instant) -> Result<Option<SyncSender<Sample>>> {
                     s.accepted,
                     s.echo,
                     s.lock_us,
-                    s.step_us
+                    s.step_us,
+                    s.stop_flags,
+                    s.frame,
+                    s.seq
                 );
                 if let Err(e) = file.write_all(row.as_bytes()) {
                     tracing::error!(?e, "lab trace write failed");

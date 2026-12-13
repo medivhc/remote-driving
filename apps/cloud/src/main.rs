@@ -1,4 +1,5 @@
 //! Trusted, non-transcoding QUIC relay. A room owns one epoch and at most one lease.
+mod egress;
 use anyhow::{Context, Result, ensure};
 use protocol::*;
 use quinn::Connection;
@@ -12,6 +13,7 @@ use transport::{Config, Tx};
 
 struct Client {
     name: String,
+    egress: egress::Egress,
     role: Role,
     control: Connection,
     video: Option<Connection>,
@@ -30,6 +32,9 @@ struct Room {
     vehicle: Option<u64>,
     epoch: u64,
     owner: Option<(u64, u64)>,
+    last_key: [Option<std::time::Instant>; CAMERAS],
+    main_camera: u8,
+    feedback_peer: Option<u64>,
     media_bytes: u64,
     drops: u64,
 }
@@ -60,6 +65,9 @@ impl Room {
         }
     }
     fn remove(&mut self, id: u64) {
+        if self.feedback_peer == Some(id) {
+            self.feedback_peer = None;
+        }
         if self.owner.is_some_and(|o| o.0 == id) || self.vehicle == Some(id) {
             self.revoke()
         }
@@ -73,6 +81,7 @@ impl Room {
         if self.vehicle == Some(id) {
             self.vehicle = None;
             self.epoch = 0;
+            self.main_camera = 0;
             for v in self.viewers() {
                 v.notify(Event::Offline)
             }
@@ -94,7 +103,9 @@ impl Room {
                 }
             } else {
                 self.clients[&h.link].notify(Event::Ready(self.epoch));
-                self.car().unwrap().notify(Event::Key(15));
+                if self.owner.is_none() {
+                    self.car().unwrap().notify(Event::Key(self.epoch, 15));
+                }
             }
         }
         Ok(())
@@ -129,13 +140,29 @@ impl Room {
                 }
                 let l = nonce();
                 self.owner = Some((id, l));
+                self.feedback_peer = Some(id);
                 self.car().unwrap().notify(Event::Grant(epoch, l));
                 peer.notify(Event::Grant(epoch, l));
             }
             Event::Release(l) if self.owner == Some((id, l)) => self.revoke(),
             Event::Stop(s) if s == epoch => self.car().unwrap().notify(e),
             Event::Reset(s) if s == epoch && self.owner.is_none() => self.car().unwrap().notify(e),
-            Event::Key(mask) if mask < 16 => self.car().unwrap().notify(e),
+            Event::Key(s, mask)
+                if s == epoch && mask < 16 && self.owner.is_none_or(|o| o.0 == id) =>
+            {
+                let mut allowed = 0;
+                for (i, at) in self.last_key.iter_mut().enumerate() {
+                    if mask & (1 << i) != 0
+                        && at.is_none_or(|t| t.elapsed() >= Duration::from_millis(90))
+                    {
+                        allowed |= 1 << i;
+                        *at = Some(std::time::Instant::now());
+                    }
+                }
+                if allowed != 0 {
+                    self.car().unwrap().notify(Event::Key(epoch, allowed));
+                }
+            }
             _ => {}
         }
     }
@@ -150,12 +177,32 @@ impl Room {
                 return;
             };
             let mut drops = 0;
-            for v in self.viewers() {
-                if v.video.as_ref().unwrap().send_datagram(b.clone()).is_err() {
+            static SHAPE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            let shape = *SHAPE.get_or_init(|| transport::enabled("RD_CLOUD_SHAPE"));
+            for (&peer, v) in &mut self.clients {
+                if self.vehicle == Some(peer) {
+                    continue;
+                }
+                let Some(video) = &v.video else { continue };
+                let driver = self.owner.is_none_or(|o| o.0 == peer);
+                if shape
+                    && !v.egress.admit(
+                        h,
+                        video.datagram_send_buffer_space(),
+                        self.main_camera,
+                        driver,
+                    )
+                {
                     drops += 1;
+                    transport::lab::event("relay_shed", h, b.len(), peer);
+                    continue;
+                }
+                if video.send_datagram(b.clone()).is_err() {
+                    drops += 1;
+                } else {
+                    transport::lab::event("relay", h, b.len(), peer);
                 }
             }
-            transport::lab::event("relay", h, b.len(), drops);
             self.drops += drops;
             self.media_bytes += b.len() as u64;
             return;
@@ -165,6 +212,9 @@ impl Room {
             return;
         }
         if self.vehicle == Some(id) {
+            if let Data::Status(t) = p.data {
+                self.main_camera = u8::from(t.reverse);
+            }
             if matches!(p.data, Data::Status(_) | Data::Pong(..) | Data::Stopped) {
                 for v in self.viewers() {
                     let _ = v.control.send_datagram(b.clone());
@@ -173,7 +223,18 @@ impl Room {
         } else {
             let permitted = match p.data {
                 Data::Input(c) => self.owner == Some((id, c.lease)),
-                Data::Report(_) => self.owner.is_none_or(|o| o.0 == id),
+                Data::Report(mut report) => {
+                    let v = self.clients.get_mut(&id).unwrap();
+                    report.downlink = v.egress.feedback(v.video.as_ref().unwrap());
+                    if *self.feedback_peer.get_or_insert(id) == id {
+                        let _ = transport::send(
+                            &self.car().unwrap().control,
+                            self.epoch,
+                            Data::Report(report),
+                        );
+                    }
+                    return;
+                }
                 Data::Stop | Data::Ping(_) => true,
                 _ => false,
             };
@@ -211,11 +272,13 @@ async fn handle(conn: Connection, cfg: Arc<Config>, rooms: Rooms) -> Result<()> 
             if h.role == Role::Vehicle {
                 r.vehicle = Some(id);
                 r.epoch = nonce();
+                r.last_key = [None; CAMERAS];
             }
             r.clients.insert(
                 id,
                 Client {
                     name: h.name.clone(),
+                    egress: Default::default(),
                     role: h.role,
                     control: conn.clone(),
                     video: None,

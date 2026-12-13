@@ -82,6 +82,7 @@ pub struct Hud {
     rate: u32,
     loss: u16,
     rtt: u16,
+    status_age: Option<u64>,
     age: u32,
     owns: bool,
     enabled: bool,
@@ -100,6 +101,7 @@ impl Hud {
             rate: b.rate,
             loss: b.loss.max(b.status.loss_permille),
             rtt: b.rtt,
+            status_age: (b.rx != 0).then(|| now.saturating_sub(b.rx)),
             age: b.age(next[b.view].map_or(b.shown[b.view].capture, |h| h.capture_ms)),
             owns: b.lease != 0,
             enabled: b.input.enabled,
@@ -112,6 +114,57 @@ impl Hud {
         }
     }
 }
+fn receipt(h: &Hud) -> (String, Rgb) {
+    let t = h.status;
+    let telemetry = h.status_age.map_or("--".to_string(), |age| age.to_string());
+    if !h.live {
+        return (
+            format!("车端状态未知    遥测 {} ms    驾驶权未知", telemetry),
+            RED,
+        );
+    }
+    let lease = if h.owns { "已接管" } else { "无驾驶权" };
+    if t.stop_flags != 0 {
+        let reason = if t.stop_flags & stop::EMERGENCY != 0 {
+            "急停"
+        } else if t.stop_flags & stop::COMMAND != 0 {
+            "指令超时"
+        } else if t.stop_flags & stop::VIEW != 0 {
+            "画面过期"
+        } else if t.stop_flags & stop::TIER != 0 {
+            "带宽受限"
+        } else if t.stop_flags & stop::DISCONNECT != 0 {
+            "断开连接"
+        } else if t.stop_flags & stop::SHIFT != 0 {
+            "换挡"
+        } else if t.stop_flags & stop::CLEARANCE != 0 {
+            "距离不足"
+        } else {
+            "释放"
+        };
+        return (
+            format!("停车原因  {reason}    遥测 {telemetry} ms    {lease}"),
+            GOLD,
+        );
+    }
+    if t.accepted_seq == 0 || !h.owns {
+        return (
+            format!("{lease}    遥测 {telemetry} ms    等待指令回执"),
+            MUTED,
+        );
+    }
+    let warning = t.command_ms > 100
+        || t.view_ms > FRAME_SLOW_MS as u16
+        || h.status_age.is_some_and(|v| v > 100);
+    (
+        format!(
+            "{lease}    指令 {} ms    确认画面 {} ms    遥测 {telemetry} ms",
+            t.command_ms, t.view_ms
+        ),
+        if warning { GOLD } else { LIGHT },
+    )
+}
+
 pub struct Dashboard {
     _sdl: sdl2::Sdl,
     pub canvas: WindowCanvas,
@@ -422,6 +475,8 @@ impl Dashboard {
             MUTED,
             &format!("{}    /    模拟车辆", self.name),
         )?;
+        let (feedback, colour) = receipt(h);
+        self.label(cache, 480, 27, 16, colour, &feedback)?;
         self.rect(Rect::new(1090, 16, 134, 45), SLATE)?;
         self.label(cache, 1113, 25, 19, c, state)?;
         self.rect(Rect::new(1262, 34, 10, 10), if h.live { MINT } else { RED })?;
