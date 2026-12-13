@@ -1,5 +1,5 @@
 //! Conservative two-hop AIMD and profiles. Rates include protocol and parity overhead.
-use protocol::Feedback;
+use protocol::{Feedback, Hop};
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Profile {
     pub width: usize,
@@ -120,26 +120,70 @@ impl Controller {
             delay_count: 0,
         }
     }
-    pub fn update(&mut self, now: u64, report: Feedback, hop_loss: u16, hop_ms: u16) {
-        let loss = report.loss_permille.max(hop_loss).min(1000);
+    /// Feedback has two independent QUIC paths plus the end-to-end control RTT.
+    /// The delivery rate can also be source limited (e.g. a stationary camera).
+    pub fn update(
+        &mut self,
+        now: u64,
+        report: Feedback,
+        up: Hop,
+        sent_kbps: u32,
+        two_hops: bool,
+    ) -> &'static str {
+        let down = if two_hops {
+            report.downlink
+        } else {
+            Hop::default()
+        };
+        let loss = report
+            .loss_permille
+            .max(up.loss_permille)
+            .max(down.loss_permille)
+            .min(1000);
         self.loss = loss.max(self.loss * 3 / 4);
-        // A single large keyframe can raise queue delay for one sample even on a
-        // healthy link. Require corroboration; sustained loss still acts immediately.
         self.rtt = if report.rtt_ms > 0 {
             report.rtt_ms
         } else {
-            hop_ms
+            up.rtt_ms
         };
-        self.delay_count = if report.queue_ms > 55 || self.rtt >= 200 {
+        let queue = up.queue_ms.max(down.queue_ms);
+        let backlog = up.backlog_bytes.max(down.backlog_bytes);
+        let busy = backlog > 12288 || down.shed > 0;
+        let late = self.rtt >= 200;
+        let delayed = if two_hops {
+            busy || queue > 40 || report.queue_ms > 44
+        } else {
+            report.queue_ms > 55
+        };
+        self.delay_count = if late || delayed {
             self.delay_count.saturating_add(1)
         } else {
             0
         };
-        let congested = self.delay_count >= 2 || loss > 50;
+        let overflow =
+            loss > 50 && (!two_hops || busy || queue > 20 || report.queue_ms > 25 || late);
+        let congested = self.delay_count >= 2 || overflow;
+        let mut reason = "hold";
         if congested {
             self.stable = 0;
             if self.last_cut == 0 || now.saturating_sub(self.last_cut) >= 380 {
                 self.budget = (self.budget * 7 / 10).max(200);
+                reason = if overflow {
+                    "overflow"
+                } else if late {
+                    "control_rtt"
+                } else if busy {
+                    "backlog"
+                } else {
+                    "delay"
+                };
+                let rx = report.received_kbps;
+                // Only use throughput as a capacity bound with unsatisfied demand.
+                // A full queue or a simultaneous loss/delay spike justifies a faster cut.
+                if two_hops && (overflow || busy) && rx >= 100 && sent_kbps >= rx {
+                    let safe = rx.saturating_mul(95) / 100;
+                    self.budget = self.budget.min(safe.max(500));
+                }
                 if self.rtt >= 230 {
                     self.budget = self.budget.min(1000)
                 }
@@ -153,10 +197,12 @@ impl Controller {
             if self.stable >= 10 {
                 self.budget = (self.budget * 11 / 10).min(self.limit);
                 self.stable = 0;
+                reason = "probe";
             }
         } else {
             self.stable = 0;
         }
+        reason
     }
     pub fn current(&self) -> Plan {
         plan(self.budget, self.loss)
@@ -191,20 +237,50 @@ mod tests {
             queue_ms: 80,
             ..Default::default()
         };
-        c.update(200, congested, 0, 65);
+        c.update(200, congested, Hop::default(), 0, true);
         assert_eq!(c.current().tier, 4);
-        c.update(400, Feedback::default(), 0, 50);
-        c.update(600, congested, 0, 65);
-        c.update(800, congested, 0, 65);
+        c.update(400, Feedback::default(), Hop::default(), 0, true);
+        c.update(600, congested, Hop::default(), 0, true);
+        c.update(800, congested, Hop::default(), 0, true);
         assert_eq!(c.current().tier, 3);
+    }
+    #[test]
+    fn second_path_only_limits_rate_when_busy_and_offered_load_is_high() {
+        let mut c = Controller::new(6000);
+        let mut report = Feedback {
+            received_kbps: 1250,
+            ..Default::default()
+        };
+        for i in 1..=5 {
+            report.downlink.loss_permille = 70;
+            c.update(200 * i, report, Hop::default(), 900, true);
+        }
+        assert_eq!(c.budget, 6000);
+        assert_eq!(c.current().parity, 2);
+        report.downlink.queue_ms = 60;
+        assert_eq!(
+            c.update(1200, report, Hop::default(), 2600, true),
+            "overflow"
+        );
+        assert_eq!(c.budget, 1187);
+        assert_eq!(c.current().tier, 1);
     }
     #[test]
     fn down_fast_then_recover() {
         let mut c = Controller::new(6000);
-        c.update(200, Feedback::default(), 80, 80);
+        c.update(
+            200,
+            Feedback::default(),
+            Hop {
+                loss_permille: 80,
+                ..Default::default()
+            },
+            0,
+            false,
+        );
         assert_eq!(c.budget, 4200);
         for i in 1..=10 {
-            c.update(200 + i * 200, Feedback::default(), 0, 70)
+            c.update(200 + i * 200, Feedback::default(), Hop::default(), 0, false);
         }
         assert_eq!(c.budget, 4620)
     }

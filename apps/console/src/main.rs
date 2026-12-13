@@ -1,4 +1,5 @@
 mod desktop;
+mod feedback;
 mod link;
 use anyhow::{Context, Result};
 use media::Image;

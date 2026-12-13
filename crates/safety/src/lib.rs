@@ -107,6 +107,10 @@ impl Guard {
         if self.command_age(now) >= WATCHDOG_MS {
             reasons |= stop::COMMAND
         }
+        // A fresh acknowledgement may not erase a missed deadline between ticks.
+        if self.last_capture.is_some() && self.age(now) >= FRAME_MAX_MS {
+            reasons |= stop::VIEW;
+        }
         if !c.input.enabled {
             reasons |= stop::RELEASE
         }
@@ -239,6 +243,35 @@ mod tests {
             (g.stop_flags, g.accepted_sequence(), g.accepted_frame),
             (0, 0, 0)
         );
+    }
+    #[test]
+    fn fresh_command_cannot_overwrite_expiration_between_ticks() {
+        let (mut g, c) = driving();
+        g.seen_tick(290);
+        assert!(g.command(
+            Command {
+                seq: 2,
+                echo_ms: 290,
+                ..c
+            },
+            310,
+            2.,
+            false
+        ));
+        g.frame(0, 6, 380);
+        assert!(!g.command(
+            Command {
+                seq: 3,
+                echo_ms: 290,
+                frame: 6,
+                ..c
+            },
+            400,
+            2.,
+            false
+        ));
+        assert_eq!(g.stop_flags, stop::VIEW);
+        assert_eq!(g.accepted_sequence(), 2);
     }
     #[test]
     fn stale_duplicate_and_forged() {

@@ -7,11 +7,7 @@ use transport::{Config, Link};
 struct Stream {
     frames: [Reorder; 4],
     players: [Player; 4],
-    serial: u64,
-    first: u64,
-    count: u64,
-    bytes: u64,
-    queue: u16,
+    feedback: feedback::Window,
     missing: u8,
     requested: u8,
     wait: u64,
@@ -26,23 +22,14 @@ impl Stream {
                 Player::new()?,
                 Player::new()?,
             ],
-            serial: 0,
-            first: 0,
-            count: 0,
-            bytes: 0,
-            queue: 0,
+            feedback: Default::default(),
             missing: 15,
             requested: 0,
             wait: 30,
         })
     }
     fn push(&mut self, h: Header, p: &[u8], now: u64) {
-        if self.first == 0 {
-            self.first = h.serial;
-        }
-        self.serial = self.serial.max(h.serial);
-        self.count += 1;
-        self.bytes += p.len() as u64;
+        self.feedback.packet(h.serial, p.len());
         self.frames[h.camera as usize].push(h, p, now);
     }
     fn drain(&mut self, state: &Shared, now: u64) -> u8 {
@@ -62,10 +49,7 @@ impl Stream {
                                 continue;
                             }
                             if i == usize::from(b.status.reverse) {
-                                self.queue =
-                                    self.queue
-                                        .max(age.saturating_sub(b.rtt as u32 / 2 + 25).min(1000)
-                                            as u16);
+                                self.feedback.frame(now, age as u16);
                             }
                         }
                         b.pending[i] = Some(image);
@@ -92,23 +76,9 @@ impl Stream {
         urgent
     }
     fn report(&mut self, b: &mut Board, elapsed: u64) -> Feedback {
-        let total = self
-            .serial
-            .saturating_add(1)
-            .saturating_sub(self.first)
-            .max(1);
-        let lost = if self.count == 0 || total < 8 {
-            0
-        } else {
-            (total.saturating_sub(self.count).saturating_mul(1000) / total) as u16
-        };
-        if self.count > 0 {
-            self.first = self.serial.saturating_add(1)
-        }
-        self.count = 0;
+        let (lost, rate, queue_ms) = self.feedback.report(elapsed);
         b.loss = lost;
-        b.rate = (self.bytes * 8 / elapsed.max(1)) as u32;
-        self.bytes = 0;
+        b.rate = rate;
         self.wait = (20 + b.rtt as u64 / 6).min(50);
         b.repaired = self.frames.iter().map(|q| q.repaired).sum();
         b.dropped = self.frames.iter().map(|q| q.skipped).sum();
@@ -117,7 +87,7 @@ impl Stream {
             received_kbps: b.rate,
             loss_permille: lost,
             rtt_ms: b.rtt,
-            queue_ms: std::mem::take(&mut self.queue),
+            queue_ms,
             missing: self.missing,
         }
     }
@@ -214,6 +184,7 @@ async fn session(mut link: Link, state: &Shared) -> Result<()> {
                     let input=Input{enabled:b.input.enabled&&b.live()&&b.view==camera as usize,..b.input};
                     let cmd=Command{lease:b.lease,seq,echo_ms:b.status.tick_ms,camera,frame:shown.id,input};
                     transport::send(&link.control,epoch,Data::Input(cmd))?;
+                    transport::lab::event("command",Header{epoch,frame:shown.id,camera,..Default::default()},0,seq);
                     if !input.enabled{link.send.try_send(Event::Release(b.lease))?;b.lease=0}
                 }
                 if now>=last_report+200{

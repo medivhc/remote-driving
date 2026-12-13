@@ -53,25 +53,28 @@ fn physics(state: Shared, mut trace: Option<std::sync::mpsc::SyncSender<lab::Sam
             let limit = s.guard.limit;
             s.car.advance(input, limit, dt);
             let mode = s.guard.mode;
-            if let Some(writer) = &trace
-                && writer
-                    .try_send(lab::Sample::snapshot(&s, now, start, locked))
-                    .is_err()
+            let sample = trace
+                .as_ref()
+                .map(|_| lab::Sample::snapshot(&s, now, start, locked));
+            let age = s.guard.age(now);
+            let command_age_ms = s.guard.command_age(now);
+            let flags = s.guard.stop_flags;
+            let v = s.car.speed;
+            drop(s);
+            if let (Some(writer), Some(row)) = (&trace, sample)
+                && writer.try_send(row).is_err()
             {
                 trace = None;
                 tracing::error!("lab trace interrupted");
             }
             if mode != previous {
-                let age = s.guard.age(now);
-                let command_age_ms = s.guard.command_age(now);
-                let v = s.car.speed;
-                drop(s);
                 info!(
                     ?mode,
                     ms = now,
                     view_ms = age,
                     command_age_ms,
                     speed_mps = v,
+                    flags,
                     "safety transition"
                 );
                 previous = mode;
@@ -274,7 +277,8 @@ async fn session(mut link: Link, state: &Shared, bandwidth: u32) -> Result<()> {
     let mut timer = transport::interval(TICK_MS);
     let mut ctrl = Controller::new(bandwidth);
     let (mut epoch, mut lease) = (0, 0);
-    let mut prior = link.video.stats().path;
+    let mut prior = link.video.stats();
+    let two_hops = transport::enabled("RD_HOP_CC");
     let mut last_report = 0;
     let mut last_sequence = 0;
     loop {
@@ -313,34 +317,45 @@ async fn session(mut link: Link, state: &Shared, bandwidth: u32) -> Result<()> {
                             last_sequence=c.seq;
                             s.accepted+=1;
                             s.echo_age=now-c.echo_ms;
+                            drop(s);
                             event("accepted",Header{epoch,frame:c.frame,camera:c.camera,..Default::default()},0,c.seq);
                         }
                     }
-                    Data::Stop=>{s.guard.stop(true);transport::send(&link.control,epoch,Data::Stopped)?;}
-                    Data::Ping(ts)=>transport::send(&link.control,epoch,Data::Pong(ts,now))?,
+                    Data::Stop=>{s.guard.stop(true);drop(s);transport::send(&link.control,epoch,Data::Stopped)?;}
+                    Data::Ping(ts)=>{drop(s);transport::send(&link.control,epoch,Data::Pong(ts,now))?;}
                     Data::Report(r) if now>=last_report+130=>{
+                        let protection=s.protection;
+                        drop(s);
+                        let stats=link.video.stats();
+                        let path=stats.path;
+                        let sent=path.sent_packets.saturating_sub(prior.path.sent_packets);
+                        let lost=path.lost_packets.saturating_sub(prior.path.lost_packets);
+                        let tx=stats.udp_tx.bytes.saturating_sub(prior.udp_tx.bytes)*8/(now-last_report);
+                        let up=Hop{
+                            rtt_ms:path.rtt.as_millis().min(65535) as u16,
+                            queue_ms:path.rtt.saturating_sub(path.min_rtt).as_millis().min(65535) as u16,
+                            backlog_bytes:65536usize.saturating_sub(link.video.datagram_send_buffer_space()) as u32,
+                            loss_permille:if sent>=8{(lost*1000/sent).min(1000) as u16}else{0},
+                            shed:0,
+                        };
                         last_report=now;
-                        let path=link.video.stats().path;
-                        let sent=path.sent_packets.saturating_sub(prior.sent_packets);
-                        let lost=path.lost_packets.saturating_sub(prior.lost_packets);
-                        let loss=if sent>=8{(lost*1000/sent).min(1000) as u16}else{0};
-                        prior=path;
-                        ctrl.update(now,r,loss,path.rtt.as_millis().min(65535) as u16);
-                        let plan=s.protection.allocate(ctrl.current());
-                        if plan.tier!=s.plan.tier||plan.parity!=s.plan.parity{
-                            info!(now,tier=plan.tier,budget=plan.budget,parity=plan.parity,loss=ctrl.loss,rtt_ms=ctrl.rtt,"adapt");
-                        }
+                        prior=stats;
+                        let reason=ctrl.update(now,r,up,tx as u32,two_hops);
+                        let plan=protection.allocate(ctrl.current());
+                        let mut s=state.lock().unwrap();
+                        let changed=plan.tier!=s.plan.tier||plan.parity!=s.plan.parity||plan.budget!=s.plan.budget;
                         s.plan=plan;s.keys|=r.missing&15;
+                        drop(s);
+                        if changed{
+                            info!(now,tier=plan.tier,budget=plan.budget,parity=plan.parity,loss=ctrl.loss,rtt_ms=ctrl.rtt,reason,tx_kbps=tx,rx_kbps=r.received_kbps,delay_ms=r.queue_ms,serial_loss=r.loss_permille,?up,down=?r.downlink,"adapt");
+                        }
                     }
                     _=>{}
                 }
             }
             _=timer.tick(),if epoch!=0=>{
                 let mut s=state.lock().unwrap();
-                if lease!=0&&s.guard.lease.is_none(){
-                    info!(last_sequence,"driving disabled");
-                    link.send.try_send(Event::Revoked(lease))?;lease=0;
-                }
+                let revoke=lease!=0&&s.guard.lease.is_none();
                 let now=s.now();
                 let t=Telemetry{tick_ms:now,mode:s.guard.mode,speed_cms:(s.car.speed*100.)as u16,reverse:s.car.reverse,
                     limit_cms:(s.guard.limit*100.)as u16,view_ms:s.guard.age(now).min(65535)as u16,
@@ -350,6 +365,11 @@ async fn session(mut link: Link, state: &Shared, bandwidth: u32) -> Result<()> {
                     tier:s.plan.tier,loss_permille:ctrl.loss,budget_kbps:ctrl.budget,rtt_ms:ctrl.rtt,
                     distance_cm:(s.car.clearance()*100.)as u32};
                 s.guard.seen_tick(now);
+                drop(s);
+                if revoke{
+                    info!(last_sequence,"driving disabled");
+                    link.send.try_send(Event::Revoked(lease))?;lease=0;
+                }
                 transport::send(&link.control,epoch,Data::Status(t))?;
             }
         }
