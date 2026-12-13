@@ -25,6 +25,36 @@ pub struct Plan {
     pub main: Profile,
     pub aux: Profile,
 }
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum Protection {
+    #[default]
+    Adaptive,
+    Key,
+    Reference,
+}
+impl Protection {
+    pub fn parity(self, adaptive: u8, key: bool) -> u8 {
+        adaptive.max(u8::from(
+            self == Self::Reference || self == Self::Key && key,
+        ))
+    }
+    pub fn allocate(self, mut plan: Plan) -> Plan {
+        // Reserve one full-group parity share up front, before the first loss.
+        // Do not toggle auxiliary encoders on each noisy report.
+        if self != Self::Adaptive && plan.aux.fps > 0 {
+            let reserve = plan.main.kbps.div_ceil(8);
+            let take = reserve.div_ceil(3).min(plan.aux.kbps.saturating_sub(40));
+            plan.aux.kbps -= take;
+            plan.main.kbps = plan
+                .main
+                .kbps
+                .saturating_sub(reserve.saturating_sub(3 * take))
+                .max(48);
+        }
+        plan.parity = self.parity(plan.parity, false);
+        plan
+    }
+}
 pub fn plan(budget: u32, loss: u16) -> Plan {
     let parity = match loss {
         0..=9 => 0,
@@ -135,6 +165,18 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn proactive_protection_spends_auxiliary_budget() {
+        let p = plan(6000, 0);
+        let q = Protection::Reference.allocate(p);
+        assert_eq!(q.parity, 1);
+        assert_eq!(q.main, p.main);
+        assert_eq!(q.aux.kbps, 200);
+        assert_eq!(Protection::Key.parity(0, false), 0);
+        assert_eq!(Protection::Key.parity(0, true), 1);
+        assert_eq!(Protection::Reference.parity(2, true), 2);
+        assert_eq!(Protection::Reference.allocate(plan(500, 0)).aux.fps, 0);
+    }
     #[test]
     fn budgets_and_parity() {
         assert_eq!(plan(6000, 0).main.fps, 30);

@@ -2,7 +2,7 @@ mod lab;
 mod pacing;
 use anyhow::{Result, bail};
 use media::{CameraSource, H264, VideoEncoder};
-use network::{Controller, Plan, Profile};
+use network::{Controller, Plan, Profile, Protection};
 use pacing::{Lane as VideoLane, Pacer, Pending};
 use protocol::*;
 use quinn::Connection;
@@ -20,6 +20,7 @@ struct State {
     origin: Instant,
     car: Car,
     replay: bool,
+    protection: Protection,
     guard: Guard,
     plan: Plan,
     epoch: u64,
@@ -99,7 +100,11 @@ impl Track {
 }
 
 fn video(state: Shared) -> Result<()> {
-    let replay = state.lock().unwrap().replay;
+    let (replay, protection) = {
+        let s = state.lock().unwrap();
+        (s.replay, s.protection)
+    };
+    let fast_key = transport::enabled("RD_FAST_KEY");
     let mut tracks: [Track; 4] = Default::default();
     let mut last_refresh = 0;
     let mut serial = 0;
@@ -213,9 +218,10 @@ fn video(state: Shared) -> Result<()> {
                 t.enc = Some(H264::new(p.kbps, p.fps)?);
                 t.profile = p;
             }
+            let interval = if fast_key && i == main { 100 } else { 240 };
             let force = t.broken
                 || (available
-                    && ((t.requested && elapsed >= 240) || (i != main && elapsed >= 840)))
+                    && ((t.requested && elapsed >= interval) || (i != main && elapsed >= 840)))
                 || elapsed + period / 1000 > 1000;
             let scene = if replay { lab::motion(ms) } else { car };
             let image = scene.capture(i as u8, p.width, p.height);
@@ -230,7 +236,11 @@ fn video(state: Shared) -> Result<()> {
                 capture_ms: ms,
                 camera: i as u8,
                 key,
-                parity: if i == main { plan.parity } else { 0 },
+                parity: if i == main {
+                    protection.parity(plan.parity, key)
+                } else {
+                    0
+                },
                 ..Default::default()
             };
             event("encoded", h, raw.len(), time_us);
@@ -277,7 +287,7 @@ async fn session(mut link: Link, state: &Shared, bandwidth: u32) -> Result<()> {
                 let now=s.now();
                 match e{
                     Event::Ready(sid)=>{
-                        epoch=sid;s.epoch=sid;s.plan=ctrl.current();s.video=Some(link.video.clone());s.keys=15;
+                        epoch=sid;s.epoch=sid;s.plan=s.protection.allocate(ctrl.current());s.video=Some(link.video.clone());s.keys=15;
                         info!(epoch,"vehicle online");
                     }
                     Event::Grant(sid,l) if sid==epoch=>{
@@ -316,7 +326,7 @@ async fn session(mut link: Link, state: &Shared, bandwidth: u32) -> Result<()> {
                         let loss=if sent>=8{(lost*1000/sent).min(1000) as u16}else{0};
                         prior=path;
                         ctrl.update(now,r,loss,path.rtt.as_millis().min(65535) as u16);
-                        let plan=ctrl.current();
+                        let plan=s.protection.allocate(ctrl.current());
                         if plan.tier!=s.plan.tier||plan.parity!=s.plan.parity{
                             info!(now,tier=plan.tier,budget=plan.budget,parity=plan.parity,loss=ctrl.loss,rtt_ms=ctrl.rtt,"adapt");
                         }
@@ -363,10 +373,17 @@ async fn run(cfg: Config, state: Shared) -> Result<()> {
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<()> {
     let cfg = transport::init("configs/vehicle.toml")?;
+    let protection = match std::env::var("RD_FEC").as_deref() {
+        Ok("adaptive") => Protection::Adaptive,
+        Ok("key") => Protection::Key,
+        Ok("reference") | Err(_) => Protection::Reference,
+        _ => bail!("RD_FEC must be adaptive, key or reference"),
+    };
     let origin = Instant::now();
     let trace = lab::start(origin)?;
     let state = Arc::new(Mutex::new(State {
         origin,
+        protection,
         accepted: 0,
         echo_age: 0,
         car: Car::default(),

@@ -13,6 +13,7 @@ struct Stream {
     bytes: u64,
     queue: u16,
     missing: u8,
+    requested: u8,
     wait: u64,
 }
 impl Stream {
@@ -31,6 +32,7 @@ impl Stream {
             bytes: 0,
             queue: 0,
             missing: 15,
+            requested: 0,
             wait: 30,
         })
     }
@@ -43,7 +45,8 @@ impl Stream {
         self.bytes += p.len() as u64;
         self.frames[h.camera as usize].push(h, p, now);
     }
-    fn drain(&mut self, state: &Shared, now: u64) {
+    fn drain(&mut self, state: &Shared, now: u64) -> u8 {
+        let mut urgent = 0;
         for (i, q) in self.frames.iter_mut().enumerate() {
             while let Some((h, data)) = q.next(now, self.wait) {
                 transport::lab::event("assembled", h, data.len(), q.repaired);
@@ -67,7 +70,8 @@ impl Stream {
                         }
                         b.pending[i] = Some(image);
                         if h.key {
-                            self.missing &= !(1 << i)
+                            self.missing &= !(1 << i);
+                            self.requested &= !(1 << i);
                         }
                     }
                     Err(e) => {
@@ -78,9 +82,14 @@ impl Stream {
                 }
             }
             if q.need_key {
-                self.missing |= 1 << i
+                self.missing |= 1 << i;
+                if self.requested & (1 << i) == 0 {
+                    self.requested |= 1 << i;
+                    urgent |= 1 << i;
+                }
             }
         }
+        urgent
     }
     fn report(&mut self, b: &mut Board, elapsed: u64) -> Feedback {
         let total = self
@@ -115,6 +124,7 @@ impl Stream {
 
 async fn session(mut link: Link, state: &Shared) -> Result<()> {
     let start = state.lock().unwrap().start;
+    let fast_key = transport::enabled("RD_FAST_KEY");
     let mut demand = transport::interval(TICK_MS);
     let mut render = transport::interval(4);
     let mut stream = Stream::new()?;
@@ -148,7 +158,13 @@ async fn session(mut link: Link, state: &Shared) -> Result<()> {
                     stream.push(h,&bytes,start.elapsed().as_millis()as u64)
                 }
             }
-            _=render.tick()=>stream.drain(state,start.elapsed().as_millis()as u64),
+            _=render.tick()=>{
+                let mask=stream.drain(state,start.elapsed().as_millis()as u64);
+                if fast_key && mask!=0 && epoch!=0 {
+                    // Best effort. The periodic report is the fallback under backpressure.
+                    let _=link.send.try_send(Event::Key(mask));
+                }
+            },
             data=link.control.read_datagram()=>{
                 let Ok(p)=decode::<Packet>(&data?) else{continue};
                 if p.epoch!=epoch||epoch==0{continue}
