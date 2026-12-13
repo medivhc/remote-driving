@@ -13,3 +13,4 @@ transport.workspace = true
 tracing.workspace = true
 bytes.workspace = true
 
+media.workspace = true

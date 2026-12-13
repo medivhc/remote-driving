@@ -88,6 +88,8 @@ python3 scripts/lab.py --events --archive
 
 [中文评测与结论](docs/lab/README.md) · [下一版改进方案](docs/lab/improvement-plan.md) · [PDF](docs/lab/report.pdf) · [逐轮 CSV](docs/lab/runs.csv) · [自定义场景与统计口径](docs/lab/design.md) · [默认矩阵](configs/lab.toml)
 
+云端可选 `RD_OBSERVER_PREVIEW=1`，为拥塞的旁观连接提供 256×144 单路监看预览，最高 5 FPS。预览帧不能用于驾驶。此功能默认关闭，详见[处理范围和限制](docs/design.md#低速旁观端)。
+
 ## 测试与观测
 
 ```bash

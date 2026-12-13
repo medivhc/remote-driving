@@ -30,6 +30,8 @@ def scenario(label, profile="normal"):
     def start(program, *args, log=None, proxy=False):
         file = directory / ((log or program) + ".log")
         env = dict(ENV)
+        if label == "slow_observer" and program == "cloud":
+            env["RD_OBSERVER_PREVIEW"] = "1"
         if proxy:
             env["RD_ADDRESS"] = "127.0.0.1:5543" if proxy is True else proxy
         with file.open("w") as output:
@@ -70,9 +72,14 @@ def check(label, profile, seconds, *args):
                               "5", log="slow-viewer", proxy="127.0.0.1:5553")
             expect(observer.wait(timeout=8) == 0 and proxy.poll() is None, "observer failed")
             other = (path / "slow-viewer.log").read_text()
+            preview = next(line for line in other.splitlines() if line.startswith("SUMMARY"))
+            print("  slow link", preview, flush=True)
             expect("stream ready" in other and "lease acquired" not in other
-                   and any(int(v) for v in re.findall(r"rx_kbps=(\d+)", other)),
-                   "slow viewer failed to receive media")
+                   and "observer preview enabled" in (path / "cloud.log").read_text()
+                   and int(re.search(r"frames=\[(\d+)", preview)[1]) >= 5,
+                   "slow observer did not display preview frames")
+            expect(primary.poll() is None and "mode=Stopping" not in (path / "vehicle.log").read_text(),
+                   "driver stopped while the observer was attached")
         if label == "exclusive":
             time.sleep(1.9)
             observer = launch("console", "configs/observer.toml", "--headless",
@@ -98,7 +105,7 @@ def check(label, profile, seconds, *args):
         expect("mode=Driving" in output and output.count("lease acquired") == 1,
                "expected one driving session")
         if label == "slow_observer":
-            expect("mode=Stopping" not in vehicle and "mode=Driving" in summary
+            expect("mode=Driving" in summary
                    and float(re.search(r"main_fps=([0-9.]+)", summary)[1]) >= 25,
                    "slow observer degraded the driver")
         if label in ("identity", "exclusive"):

@@ -89,6 +89,7 @@ pub struct Hud {
     busy: bool,
     stale: [bool; 4],
     waiting: bool,
+    preview: bool,
 }
 impl Hud {
     pub fn from_board(b: &Board, next: &[Option<Header>; 4]) -> Self {
@@ -107,6 +108,7 @@ impl Hud {
             enabled: b.input.enabled,
             busy: b.busy_until > now,
             waiting: b.stop,
+            preview: next[b.view].map_or(b.shown[b.view].preview, |h| h.preview),
             stale: std::array::from_fn(|i| {
                 next[i].is_none()
                     && (b.shown[i].id == 0 || now.saturating_sub(b.shown[i].at) > FRAME_MAX_MS)
@@ -594,6 +596,8 @@ impl Dashboard {
         }
         let tip = if !h.live {
             "车辆未连接，驾驶不可用"
+        } else if h.preview {
+            "网络受限，仅可监看"
         } else if h.busy {
             "接管失败，驾驶权已被占用"
         } else if matches!(t.mode, Mode::Stopping | Mode::Emergency) {

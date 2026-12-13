@@ -43,6 +43,12 @@ pub struct Egress {
     pub peak: usize,
 }
 impl Egress {
+    pub fn require_idr(&mut self) {
+        for gate in &mut self.gates {
+            gate.decisions.clear();
+            gate.broken = true;
+        }
+    }
     pub fn admit(&mut self, h: Header, space: usize, main: u8, driver: bool) -> bool {
         if h.epoch != self.epoch {
             *self = Self {
@@ -119,5 +125,12 @@ mod tests {
         h.frame += 1;
         h.key = true;
         assert!(slow.admit(h, 65536, 0, false));
+        slow.require_idr();
+        h.frame += 1;
+        h.key = false;
+        assert!(!slow.admit(h, 65536, 0, true));
+        h.frame += 1;
+        h.key = true;
+        assert!(slow.admit(h, 65536, 0, true));
     }
 }

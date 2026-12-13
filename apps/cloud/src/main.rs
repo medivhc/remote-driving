@@ -1,5 +1,6 @@
-//! Trusted, non-transcoding QUIC relay. A room owns one epoch and at most one lease.
+//! Trusted QUIC relay with optional monitor-only thumbnails. A room owns one epoch and at most one lease.
 mod egress;
+mod preview;
 use anyhow::{Context, Result, ensure};
 use protocol::*;
 use quinn::Connection;
@@ -14,6 +15,7 @@ use transport::{Config, Tx};
 struct Client {
     name: String,
     egress: egress::Egress,
+    preview: Option<preview::Worker>,
     role: Role,
     control: Connection,
     video: Option<Connection>,
@@ -82,6 +84,9 @@ impl Room {
             self.vehicle = None;
             self.epoch = 0;
             self.main_camera = 0;
+            for v in self.clients.values_mut() {
+                v.preview = None;
+            }
             for v in self.viewers() {
                 v.notify(Event::Offline)
             }
@@ -134,7 +139,7 @@ impl Room {
         info!(peer=peer.name,action=%match e{Event::Acquire(_)=>"acquire",Event::Release(_)=>"release",Event::Stop(_)=>"stop",Event::Reset(_)=>"reset",_=>"other"},"control event");
         match e {
             Event::Acquire(s) if s == epoch => {
-                if self.owner.is_some() {
+                if self.owner.is_some() || peer.preview.is_some() {
                     peer.notify(Event::Busy);
                     return;
                 }
@@ -171,13 +176,16 @@ impl Room {
             return;
         }
         if lane == Lane::Video {
-            let Some(h) =
-                Header::read(&b).filter(|h| h.epoch == self.epoch && self.vehicle == Some(id))
+            let Some(h) = Header::read(&b)
+                .filter(|h| !h.preview && h.epoch == self.epoch && self.vehicle == Some(id))
             else {
                 return;
             };
             let mut drops = 0;
             static SHAPE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            static PREVIEW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            let preview =
+                *PREVIEW.get_or_init(|| std::env::var("RD_OBSERVER_PREVIEW").as_deref() == Ok("1"));
             let shape = *SHAPE.get_or_init(|| transport::enabled("RD_CLOUD_SHAPE"));
             for (&peer, v) in &mut self.clients {
                 if self.vehicle == Some(peer) {
@@ -185,6 +193,28 @@ impl Room {
                 }
                 let Some(video) = &v.video else { continue };
                 let driver = self.owner.is_none_or(|o| o.0 == peer);
+                if v.preview.as_ref().is_some_and(|p| {
+                    driver || p.camera != self.main_camera || p.epoch != self.epoch
+                }) {
+                    v.preview = None;
+                    v.egress.require_idr();
+                }
+                if !driver
+                    && shape
+                    && preview
+                    && v.preview.is_none()
+                    && v.egress.pressure
+                    && h.camera == self.main_camera
+                {
+                    v.preview = preview::Worker::start(video.clone(), h).ok();
+                    if v.preview.is_some() {
+                        info!(peer, "observer preview enabled");
+                    }
+                }
+                if let Some(worker) = &v.preview {
+                    worker.push(h, b.clone());
+                    continue;
+                }
                 if shape
                     && !v.egress.admit(
                         h,
@@ -279,6 +309,7 @@ async fn handle(conn: Connection, cfg: Arc<Config>, rooms: Rooms) -> Result<()> 
                 Client {
                     name: h.name.clone(),
                     egress: Default::default(),
+                    preview: None,
                     role: h.role,
                     control: conn.clone(),
                     video: None,

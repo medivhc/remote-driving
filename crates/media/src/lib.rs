@@ -152,6 +152,7 @@ impl Frame {
     fn push(&mut self, h: Header, payload: &[u8]) -> usize {
         if self.header.length != h.length
             || self.header.key != h.key
+            || self.header.preview != h.preview
             || self.header.parity != h.parity
             || self.header.capture_ms != h.capture_ms
             || self.header.epoch != h.epoch

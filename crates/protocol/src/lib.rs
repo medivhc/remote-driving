@@ -176,6 +176,7 @@ pub struct Header {
     pub parity: u8,
     pub camera: u8,
     pub key: bool,
+    pub preview: bool,
     pub serial: u64,
 }
 /// Number the wire order after the pacer has interleaved camera queues.
@@ -187,7 +188,12 @@ pub fn with_serial(packet: Bytes, serial: u64) -> Bytes {
 }
 impl Header {
     pub fn write(&self, out: &mut Vec<u8>) {
-        out.extend([b'V', VERSION as u8, self.camera, u8::from(self.key)]);
+        out.extend([
+            b'V',
+            VERSION as u8,
+            self.camera,
+            u8::from(self.key) | (u8::from(self.preview) << 1),
+        ]);
         for value in [self.epoch, self.frame, self.capture_ms, self.serial] {
             out.extend(value.to_be_bytes());
         }
@@ -200,7 +206,7 @@ impl Header {
             || b.len() > VIDEO_HEADER + CHUNK
             || b[..2] != [b'V', VERSION as u8]
             || b[2] >= 4
-            || b[3] > 1
+            || !matches!(b[3], 0 | 1 | 3)
         {
             return None;
         }
@@ -216,6 +222,7 @@ impl Header {
             parity: b[43],
             camera: b[2],
             key: b[3] != 0,
+            preview: b[3] == 3,
         };
         if h.length == 0
             || h.length as usize > MAX_FRAME
@@ -249,6 +256,29 @@ impl Header {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn monitor_frames_must_be_marked_as_independent() {
+        let h = Header {
+            epoch: 1,
+            frame: 2,
+            camera: 0,
+            preview: true,
+            key: true,
+            length: 1,
+            ..Default::default()
+        };
+        let mut packet = Vec::new();
+        h.write(&mut packet);
+        packet.push(1);
+        assert_eq!(Header::read(&packet), Some(h));
+        for invalid in [2, 4, 128] {
+            packet[3] = invalid;
+            assert!(Header::read(&packet).is_none());
+        }
+        packet[3] = 1;
+        packet[1] = 1;
+        assert!(Header::read(&packet).is_none());
+    }
     #[test]
     fn rejects_invalid() {
         let mut data = encode(&Event::Stop(1)).unwrap().to_vec();

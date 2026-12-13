@@ -14,6 +14,7 @@ use tracing::info;
 
 #[derive(Default, Clone, Copy)]
 struct Shown {
+    preview: bool,
     id: u64,
     at: u64,
     capture: u64,
@@ -114,6 +115,7 @@ impl Board {
         for (i, h) in headers.into_iter().enumerate() {
             if let Some(h) = h.filter(|h| h.epoch == self.epoch) {
                 self.shown[i] = Shown {
+                    preview: h.preview,
                     id: h.frame,
                     at: now,
                     capture: h.capture_ms,
@@ -226,6 +228,7 @@ async fn main() -> Result<()> {
             // Opt-in automation for the simulated test car. Never acquire twice.
             if !acquired
                 && b.live()
+                && !b.shown[0].preview
                 && b.shown[0].id != 0
                 && b.age(b.shown[0].capture) < 180
                 && b.frames[0] >= 3

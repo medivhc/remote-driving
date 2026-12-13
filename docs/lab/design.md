@@ -152,7 +152,7 @@ python3 -B scripts/lab_audit.py logs/full logs/extra \
 
 ### 分组开关
 
-下列开关启动时读取，默认启用。通过前缀环境变量只影响本次实验。运行脚本仅将这些开关写入 `environment.json` 的 `tuning` 字段。协议校验、停车锁定和指令时限独立生效。
+下列开关在进程内读取，除旁观转码外默认启用。通过前缀环境变量只影响本次实验。运行脚本仅将这些开关写入 `environment.json` 的 `tuning` 字段。协议校验、停车锁定和指令时限独立生效。
 
 | 变量 | 进程 | 对照选项 |
 |---|---|---|
@@ -162,6 +162,7 @@ python3 -B scripts/lab_audit.py logs/full logs/extra \
 | `RD_FEC` | 车端 | `adaptive`、`key` 或默认 `reference` |
 | `RD_INTERLEAVE` | 车端 | `0` 关闭跨组交错和小分片额外间隔，仍保留原有校验片 |
 | `RD_HOP_CC` | 车端 | `0` 回到只用首跳路径和控制端反馈的调节规则，仍使用新版接收统计 |
+| `RD_OBSERVER_PREVIEW` | 云端 | 特例，默认关闭。`1` 开启拥塞旁观端的低清监看预览 |
 | `RD_CLOUD_SHAPE` | 云端 | `0` 跳过每位观看端的帧准入判断 |
 
 ~~~bash

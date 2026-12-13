@@ -164,7 +164,7 @@ async fn session(mut link: Link, state: &Shared) -> Result<()> {
                     match a{
                         Action::Acquire if b.live()&&b.lease==0&&b.input.enabled&&b.status.tier>=2&&!b.stop
                             &&b.offset.is_some()&&b.age(b.shown[b.input.reverse as usize].capture)<250
-                            &&b.shown[b.input.reverse as usize].id!=0&&now.saturating_sub(b.shown[b.input.reverse as usize].at)<250=>{
+                            &&!b.shown[b.input.reverse as usize].preview&&b.shown[b.input.reverse as usize].id!=0&&now.saturating_sub(b.shown[b.input.reverse as usize].at)<250=>{
                             b.view=b.input.reverse as usize;
                             link.send.try_send(Event::Acquire(epoch))?;
                         }
@@ -181,7 +181,7 @@ async fn session(mut link: Link, state: &Shared) -> Result<()> {
                     seq+=1;
                     let camera=u8::from(b.input.reverse);
                     let shown=b.shown[camera as usize];
-                    let input=Input{enabled:b.input.enabled&&b.live()&&b.view==camera as usize,..b.input};
+                    let input=Input{enabled:!shown.preview&&b.input.enabled&&b.live()&&b.view==camera as usize,..b.input};
                     let cmd=Command{lease:b.lease,seq,echo_ms:b.status.tick_ms,camera,frame:shown.id,input};
                     transport::send(&link.control,epoch,Data::Input(cmd))?;
                     transport::lab::event("command",Header{epoch,frame:shown.id,camera,..Default::default()},0,seq);
