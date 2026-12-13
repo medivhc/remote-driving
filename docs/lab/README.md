@@ -81,3 +81,22 @@
 python3 -m zipfile -e docs/lab/traces.zip logs/replay
 python3 scripts/lab_report.py logs/replay/traces --out logs/replayed
 ~~~
+
+## 追加分析 · 制动时还有多少时间能等到新画面
+
+从[原始测量包](traces.zip)取每轮车端第一次进入 Stopping 的采样。以该点的车端时间减去已确认画面年龄，得到最后确认帧的采集时间。在本次全程前进的试验中，用这个时间匹配控制端前视显示记录，45 轮均唯一匹配，且下一张前视画面均属于同一会话。结果见[45 个制动窗口](stop-windows.csv)。
+
+- **41 / 45** 次制动采样的已确认画面年龄至少 350 ms。其余 4 次中，2 次有效指令年龄至少 250 ms，2 次视频档位低于 2。这里按采样点上可见的条件分组，原始记录未标记代码中最先触发的分支。
+- **31 / 41** 次在控制台提交下一张前视画面时，上一张获确认的画面已采集至少 350 ms。此时即使新回执零延迟到达，也无法在原画面的截止时间之前更新。31 次中有 29 次下一张显示的是 IDR 关键帧。关联本身无法区分主动刷新、编码器重建、先前丢包和接收端丢帧。
+- **10 / 41** 次提交下一张时尚有时间。这 10 次分别来自 RTT 230 ms、车端下行中断或双向中断场景。需要同时排查车端是否能按时收到并接受更新。仅凭显示记录无法定位回执在哪一步失效。
+
+表中 brake_ms 相对于被测代理开始注入的时刻。command_ms、view_ms 和 tier 取自制动采样。confirmed_capture_ms 相对于车端启动时刻。confirmed_frame、next_frame 为前视帧号，next_is_idr 为下一帧的关键帧标记。以下公式使用对齐到同一台主机的时间轴，单位为毫秒。
+
+~~~text
+prev_latency_ms               = 最后确认帧显示时刻 − 该帧采集时刻
+display_gap_ms                = 下一帧显示时刻 − 最后确认帧显示时刻
+next_display_since_capture_ms = prev_latency_ms + display_gap_ms
+remaining_ms                  = 350 − next_display_since_capture_ms
+~~~
+
+remaining_ms 是留给下一次控制输入发送、回程和车端接受的时间上限。正值不能证明新回执已经送达。负值表示画面提交已经迟于上一帧的截止时间。毫秒级时间戳截断和进程调度会影响边界样本。
