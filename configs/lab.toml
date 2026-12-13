@@ -1,0 +1,110 @@
+# 按 netem 第一包计时。阶段参数覆盖所选链路的基线，阶段之间不继承。
+warm_ms = 4000
+post_ms = 4000
+seeds = [101, 202, 303]
+vehicle = { up_kbps = 6000, down_kbps = 50000, rtt_ms = 50, jitter_ms = 2, loss_percent = 0.0 }
+console = { up_kbps = 50000, down_kbps = 50000, rtt_ms = 0, jitter_ms = 0, loss_percent = 0.0 }
+
+[[case]]
+id = "base"
+title = "6 Mbps 基线"
+check = "baseline"
+phases = [{ ms = 8000 }]
+
+[[case]]
+id = "cap3"
+title = "上行 3 Mbps"
+phases = [{ ms = 6000, up_kbps = 3000 }]
+
+[[case]]
+id = "cap15"
+title = "上行 1.5 Mbps"
+phases = [{ ms = 6000, up_kbps = 1500 }]
+
+[[case]]
+id = "cap05"
+title = "上行 0.5 Mbps"
+phases = [{ ms = 6000, up_kbps = 500 }]
+
+[[case]]
+id = "loss1"
+title = "上行随机丢包 1%"
+phases = [{ ms = 6000, up_loss_percent = 1.0 }]
+
+[[case]]
+id = "loss5"
+title = "上行随机丢包 5%"
+phases = [{ ms = 6000, up_loss_percent = 5.0 }]
+
+[[case]]
+id = "loss10"
+title = "上行随机丢包 10%"
+phases = [{ ms = 6000, up_loss_percent = 10.0 }]
+
+[[case]]
+id = "burst5"
+title = "上行突发丢包 5%"
+phases = [{ ms = 6000, up_loss_percent = 5.0, burst_packets = 5 }]
+
+[[case]]
+id = "rtt230"
+title = "往返 230 ms"
+phases = [{ ms = 6000, rtt_ms = 230 }]
+
+[[case]]
+id = "slowup"
+title = "上行 120 / 下行 15 ms"
+phases = [{ ms = 6000, up_delay_ms = 120, down_delay_ms = 15 }]
+
+[[case]]
+id = "slowdown"
+title = "上行 15 / 下行 120 ms"
+phases = [{ ms = 6000, up_delay_ms = 15, down_delay_ms = 120 }]
+
+[[case]]
+id = "disorder"
+title = "抖动、乱序与复制"
+phases = [{ ms = 6000, jitter_ms = 18, reorder = true, reorder_percent = 6.0, hold_ms = 65, duplicate_percent = 2.0 }]
+
+[[case]]
+id = "viewer"
+title = "云到控制端 1.5 Mbps"
+link = "console"
+phases = [{ ms = 6000, down_kbps = 1500, rtt_ms = 50, jitter_ms = 5, down_loss_percent = 1.0 }]
+
+[[case]]
+id = "upcut"
+title = "车端上行中断 1 s"
+check = "stop"
+phases = [{ ms = 1000, up_blackout = true }]
+
+[[case]]
+id = "downcut"
+title = "车端下行中断 2 s"
+check = "stop"
+phases = [{ ms = 2000, down_blackout = true }]
+
+[[case]]
+id = "outage"
+title = "双向中断 3 s"
+check = "stop"
+phases = [{ ms = 3000, blackout = true }]
+
+[[case]]
+id = "reconnect"
+title = "双向中断 6.5 s"
+check = "reconnect"
+post_ms = 8000
+phases = [{ ms = 6500, blackout = true }]
+
+[[case]]
+id = "mixed"
+title = "阶梯衰减与断网"
+check = "mixed"
+post_ms = 6000
+phases = [
+  { ms = 3000, up_kbps = 1500, rtt_ms = 100, loss_percent = 1.0, jitter_ms = 5 },
+  { ms = 3000, up_kbps = 1000, rtt_ms = 140, loss_percent = 6.0, jitter_ms = 10 },
+  { ms = 3000, up_kbps = 500, rtt_ms = 250, loss_percent = 10.0, jitter_ms = 15 },
+  { ms = 2000, blackout = true }
+]
