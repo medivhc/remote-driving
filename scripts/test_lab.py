@@ -6,6 +6,7 @@ from pathlib import Path
 
 from lab import ROOT, proxy_config, schedule, select
 from lab_report import evaluate, fmt, gaps, network, quantile
+from lab_audit import parity_bytes, targets, pipeline
 
 
 class Matrix(unittest.TestCase):
@@ -73,6 +74,46 @@ class Statistics(unittest.TestCase):
         self.assertFalse(evaluate(meta, row))
         row.update(new_epoch=0, reengaged=1, stop_command_ms=265, fresh_ms=None)
         self.assertEqual(evaluate(meta, row), "lease,no_fresh_frame,deadline,reconnect")
+
+
+class Acceptance(unittest.TestCase):
+    def test_unrounded_per_run_gates(self):
+        row = dict(case="cap3", issues="", drive_pct=100, fps=18, freeze_pct=1,
+                   min_height=480, brake_ms=None)
+        self.assertEqual(targets(row), [])
+        row.update(fps=17.9999, freeze_pct=1.00001, min_height=240, brake_ms=100)
+        self.assertEqual(targets(row), ["continuity", "fps", "freeze", "height"])
+        row.update(case="loss1", fps=24, freeze_pct=0, brake_ms=None, issues="guard")
+        self.assertEqual(targets(row), ["guard"])
+
+    def test_brake_and_reconnect_are_independent(self):
+        row = dict(case="reconnect", issues="", brake_ms=300, fresh_ms=2000)
+        self.assertEqual(targets(row), [])
+        row.update(brake_ms=300.001, fresh_ms=2000.01)
+        self.assertEqual(targets(row), ["brake_300", "fresh_2000"])
+
+    def test_shortened_parity(self):
+        self.assertEqual(parity_bytes(60, 2), 120)
+        self.assertEqual(parity_bytes(8320, 1), 1040)
+        self.assertEqual(parity_bytes(8320 + 1041, 2), (1040 + 521)*2)
+        self.assertEqual(parity_bytes(50000, 0), 0)
+
+    def test_epoch_and_sequence_must_match_presented_frame(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            header = "unix_us,event,epoch,camera,frame,serial,capture_ms,key,parity,bytes,detail\n"
+            def write(node, values):
+                (folder / (node + "-events.csv")).write_text(header + "".join(
+                    f"{t},{event},{epoch},0,1,0,0,0,1,30,{detail}\n"
+                    for t, event, epoch, detail in values))
+            write("vehicle", [(10, "encoded", 1, 1), (11, "submitted", 1, 2),
+                              (80, "accepted", 1, 7)])
+            write("cloud", [(19, "relay", 1, 0)])
+            for epoch, seq, missing in ((1, 7, 0), (2, 7, 1), (1, 8, 1)):
+                write("console", [(40, "presented", 1, 0), (50, "command", epoch, seq)])
+                result = pipeline(folder, 0, 0, 90, 100)
+                self.assertEqual(result["unmatched"], missing)
+                self.assertEqual(result["presented_p95_ms"], .039)
 
 
 if __name__ == "__main__":
