@@ -167,6 +167,13 @@ def motion(before, after):
     return rows
 
 
+def review(rows, stages, replay, titles):
+    template = Path(__file__).with_name("lab_review.html").read_text()
+    payload = json.dumps(dict(rows=rows, stages=stages, replay=replay, titles=titles),
+                         ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return template.replace("__REVIEW_DATA__", payload.replace("<", r"\u003c"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sources", type=Path, nargs="+", help="closed-loop experiment folders")
@@ -174,8 +181,10 @@ def main():
     parser.add_argument("--complete", action="store_true", help="require all 75 driving and 9 paired replay runs")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    rows, stages, seen = [], [], set()
+    rows, stages, seen, titles = [], [], set(), {}
     for source in args.sources:
+        for case in tomllib.loads((source/"matrix.toml").read_text())["case"]:
+            titles[case["id"]] = case["title"]
         for name, folder in jobs(source, False):
             require(name not in seen, f"duplicate job {name}")
             seen.add(name)
@@ -195,6 +204,7 @@ def main():
     write_csv(args.out/"pipeline.csv", stages)
     if replay:
         write_csv(args.out/"motion.csv", replay)
+    (args.out/"review.html").write_text(review(rows, stages, replay, titles))
     failed = [r for r in rows+replay if r["target_issues"]]
     for r in failed:
         print(r["case"], r["seed"], r["target_issues"])

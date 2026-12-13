@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>弱网视频回归 · 协议 v2</title>
+<style>
+:root{--fg:#142f42;--mid:#516a79;--line:#dae2e4;--good:#00796c;--bad:#aa3e19;--navy:#102f42;--axis:#98aeba;--pale:#edf3f4}
+*{box-sizing:border-box}body{margin:0;font:15px/1.6 "Noto Sans CJK SC","Microsoft YaHei",sans-serif;background:#f3f6f6;color:var(--fg);font-variant-numeric:tabular-nums}
+header{color:white;background:var(--navy)}.wrap{width:min(1180px,94%);margin:auto}
+header .wrap{padding:35px 0 30px}main{padding:18px 0 34px}
+h1,h2,p,h3{margin:0}h1{font-size:clamp(24px,3vw,36px);letter-spacing:.04em;margin:6px 0 10px}
+h2{font-size:20px}h3{font-size:16px}p,small{color:var(--mid)}header p{color:#c3d7df}
+mark{font-size:13px;background:none;color:#86ead2;font-weight:700;letter-spacing:.14em}
+section,.card{background:white;border-radius:10px;border:1px solid var(--line);padding:22px;margin:14px 0}
+#kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.card{margin:0;padding:14px 18px}.card b{display:block;font-size:28px;line-height:1.4}
+.good{color:var(--good)}.bad{color:var(--bad)}
+.row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
+.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+select,button{cursor:pointer;padding:6px 10px;background:white;color:var(--fg);border:1px solid #aebfc6;border-radius:6px;font:inherit}select{max-width:100%}
+button{font-size:14px}button:hover,button[aria-pressed=true]{background:#e3f5f0;border-color:var(--good);color:var(--good)}
+.scroll{overflow:auto}table{border-collapse:collapse;font-size:14px;width:100%;text-align:right;white-space:nowrap;margin:12px 0 6px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line)}th{font-weight:500;background:var(--pale)}
+td:first-child,th:first-child{text-align:left}tr.active{background:#ecfaf6}
+#pipeline{background:#f6f9fa;border-radius:8px;margin:16px 0 8px;padding:18px;display:grid;grid-template-columns:3fr 2fr;gap:24px}
+.bar{display:grid;grid-template-columns:92px auto 78px 58px;align-items:center;gap:10px;font-size:14px;margin:6px 0}
+.bar span:nth-last-child(-n+2){text-align:right}
+.rail{background:#e4ecef;border-radius:3px}.fill{background:var(--good);height:9px;border-radius:3px}
+.rail.old .fill{background:var(--axis)}
+dl{margin:7px 0 0;display:grid;grid-template-columns:1fr auto;gap:6px 12px;font-size:14px}dd{text-align:right;margin:0}
+#motion{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin-top:14px}
+.pair{display:grid;grid-template-columns:32px 1fr 109px;align-items:center;gap:10px;font-size:13px;margin:10px 0}
+.pair .rail{margin:3px 0}.pair b{display:block;text-align:right}
+footer{font-size:13px;color:var(--mid);margin-top:12px}#status{overflow-wrap:anywhere}
+@media(max-width:840px){#kpi{grid-template-columns:1fr 1fr}#motion,#pipeline{grid-template-columns:1fr}.wrap{width:95%}section{padding:14px}.card{padding:12px}.card b{font-size:24px}}
+@media(max-width:540px){.bar{grid-template-columns:72px auto 65px 40px;gap:4px;font-size:12px}#pipeline{padding:10px}body{font-size:14px}.controls{width:100%}#kpi{gap:8px}}
+@media print{header{background:none}header,header p,mark{color:var(--fg)}button{border:0;padding:0}section,#pipeline,.card{break-inside:avoid}.wrap{width:100%}body{background:white}}
+</style>
+<header><div class="wrap">
+<mark>模拟车辆　/　协议 v2　/　离线评测</mark>
+<h1>弱网下，画面和控制能否保持连续？</h1>
+<p id="intro"></p>
+</div></header>
+<main class="wrap">
+<div id="kpi"></div>
+<section>
+<div class="row"><h2>逐轮检查</h2><div class="controls">
+<select id="case" aria-label="选择网络场景"></select><button id="failed" aria-pressed="false">仅看未达标轮次</button></div></div>
+<p id="rule"></p>
+<div class="scroll"><table><thead><tr>
+<th>种子</th><th>前视 FPS</th><th>P95 毫秒</th><th>停帧 %</th><th>最长间隔 ms</th><th>驾驶占比 %</th><th>制动 ms</th><th>触发原因</th><th>检查</th></tr></thead><tbody id="runs"></tbody></table></div>
+<p id="status" aria-live="polite"></p>
+<div id="pipeline"></div>
+<small>阶段条表示从采集起算的前视 P95。每步单独取样，右栏为到达该阶段的帧数。纠错可能先于最后一个校验片到达而完成。空值表示未观测到样本。</small>
+</section>
+<section id="motionBlock">
+<h2>固定运动回放</h2>
+<p>相同种子下，测试窗口内最长画面间隔，单位为毫秒。灰条为旧版，绿条为候选版。每轮目标缩短至少 30%。</p>
+<div id="motion"></div>
+</section>
+<section>
+<h2>场景总表</h2>
+<p>点击名称可查每轮详情。高损耗等观察场景仅检查保护和恢复，检查通过时仍可能触发停车。</p>
+<div class="scroll"><table><thead><tr><th>故障条件</th><th>轮次</th><th>平均 FPS</th><th>制动轮次</th><th>最慢恢复 ms</th><th>未达标</th></tr></thead>
+<tbody id="overview"></tbody></table></div>
+</section>
+<footer>单机 QUIC · SDL2 离屏提交 · 仅限软件仿真。停帧占比只统计超过 250 ms 的等待部分。制动时间从故障注入开始计算，恢复时间从故障结束算到首张恢复后采集并显示的前视画面。本页无法证明实车适用性。</footer>
+</main>
+<script id="data" type="application/json">__REVIEW_DATA__</script>
+<script>
+"use strict";
+const get=id=>document.getElementById(id);
+const {rows,stages,replay,titles}=JSON.parse(get("data").textContent);
+const names=[...new Set(rows.map(r=>r.case))];
+const group=name=>rows.filter(r=>r.case===name);
+const num=(v,k=0)=>v==null?"—":v.toFixed(k);
+const failed=r=>!!r.target_issues;
+const reasons={command:"指令超时",view:"画面过期",release:"释放",tier:"低档位",disconnect:"断开",shift:"换向",emergency:"急停",clearance:"净空"};
+function element(parent,tag,label,cls=""){
+  const el=document.createElement(tag);el.textContent=label;el.className=cls;parent.appendChild(el);return el;
+}
+function rail(parent,value,max,old=false){
+  const track=element(parent,"div","","rail"+(old?" old":""));
+  const fill=element(track,"div","","fill");
+  fill.style.width=Math.max(0,Math.min(100,100*value/Math.max(1,max)))+"%";
+}
+function card(label,list){
+  const box=element(get("kpi"),"div","","card");
+  const pass=list.filter(r=>!failed(r)).length;
+  element(box,"p",label);element(box,"b",list.length?pass+" / "+list.length:"—",pass===list.length?"good":"bad");
+}
+get("intro").textContent=names.length+" 个场景 · "+rows.length+" 轮闭环驾驶 · "+replay.length+" 对固定运动回放。每个种子独立验收。";
+card("6 Mbps 基线达标",group("base"));
+card("上行 3 Mbps 达标",group("cap3"));
+card("独立丢包 1% 达标",group("loss1"));
+card("中断与恢复达标",rows.filter(r=>["upcut","downcut","outage","reconnect"].includes(r.case)));
+function details(r){
+  const root=get("pipeline");root.replaceChildren();root.hidden=!r;
+  root.style.display=r?"":"none";
+  if(!r){get("status").textContent="当前场景没有符合筛选的轮次。";return}
+  const service=r.brake_ms!=null?"已触发制动":r.drive_pct===100?"持续驾驶或限速驾驶":"未保持连续驾驶";
+  get("status").textContent="种子 "+r.seed+"　"+service+"　"+(failed(r)?"需要复核　"+r.target_issues:"通过本场景的检查");
+  const path=stages.find(p=>p.seed===r.seed&&p.case===r.case);
+  const labels={encoded:"编码完成",submitted:"整帧提交",relay:"云端转发",assembled:"接收完整",decoded:"解码完成",presented:"显示提交",accepted:"车端确认"};
+  const panel=element(root,"div",""),right=element(root,"div","");
+  element(panel,"h3","前视各阶段 · 采集窗口");
+  const peak=Math.max(...Object.keys(labels).map(key=>path[key+"_p95_ms"]||0));
+  for(const [key,label] of Object.entries(labels)){
+    const line=element(panel,"div","","bar"),v=path[key+"_p95_ms"];
+    element(line,"span",label);rail(line,v,peak);element(line,"span",v==null?"—":num(v,1)+" ms");
+    element(line,"span",path[key+"_n"]+" 帧");
+  }
+  element(right,"h3","驾驶回执与恢复");
+  const dl=element(right,"dl","");
+  const ms=v=>v==null?"—":num(v,1)+" ms";
+  for(const [label,value] of [
+    ["驾驶中最大确认画面年龄",ms(r.max_view_ms)],["有效指令回程 P95",ms(path.command_path_p95_ms)],
+    ["已接受指令 / 未匹配",path.commands_accepted+" / "+path.unmatched],
+    ["主路纠错 / 编码净载荷",path.media_bytes?num(100*path.fec_bytes/path.media_bytes,1)+"%":"—"],
+    ["开始制动 / 停稳",ms(r.brake_ms)+" / "+ms(r.zero_ms)],
+    ["恢复首帧",ms(r.fresh_ms)],["随后两秒前视 FPS",num(r.post_fps_2s,1)]]) {
+    element(dl,"dt",label);element(dl,"dd",value)
+  }
+}
+function render(){
+  const id=get("case").value,body=get("runs");
+  const subset=group(id).filter(r=>get("failed").getAttribute("aria-pressed")==="false"||failed(r));
+  get("rule").textContent=({
+    base:"主路 720p、至少 28 FPS、P95 不超过 180 ms，三路辅图各至少 7.5 FPS。",
+    cap3:"主路至少 480p、18 FPS，停帧占比不超过 1%，保持连续驾驶或限速驾驶。",
+    loss1:"主路至少 24 FPS，停帧占比不超过 1%，保持连续驾驶或限速驾驶。",
+    reconnect:"300 ms 内开始制动。恢复后 2 秒内由新会话出图，禁止自动接管。"
+  })[id]||(["upcut","downcut","outage"].includes(id)?"300 ms 内开始制动，故障后停稳，恢复出图且不得自动接管。":"观察画面退化、车端保护和恢复状态。");
+  body.replaceChildren();
+  for (const r of subset){
+    const tr=element(body,"tr",""),first=element(tr,"td",""),btn=element(first,"button",r.seed);
+    btn.onclick=()=>{
+      for(const row of body.rows)row.classList.toggle("active",row===tr);
+      details(r);
+    };
+    const cause=r.reasons?r.reasons.split("+").map(x=>reasons[x]).join("、"):"—";
+    for(const v of [num(r.fps,2),num(r.p95_ms,1),num(r.freeze_pct,2),num(r.gap_ms,1),num(r.drive_pct,1),num(r.brake_ms,2),cause])element(tr,"td",v);
+    element(tr,"td",failed(r)?"复核":"通过",failed(r)?"bad":"good")
+  }
+  if(subset.length)body.querySelector("button").click();else details(null);
+}
+get("failed").onclick=e=>{
+  e.currentTarget.setAttribute("aria-pressed",String(e.currentTarget.getAttribute("aria-pressed")!=="true"));
+  render()
+};
+get("case").onchange=render;
+for (const id of names){
+  const data=group(id),tr=element(get("overview"),"tr","");
+  const label=titles[id]||id;
+  element(get("case"),"option",label).value=id;
+  const btn=element(element(tr,"td",""),"button",label);
+  btn.onclick=()=>{get("case").value=id;get("failed").setAttribute("aria-pressed","false");render();get("case").scrollIntoView({block:"center"});get("case").focus()};
+  const fresh=data.map(r=>r.fresh_ms).filter(v=>v!=null);
+  for(const v of [data.length,num(data.reduce((n,r)=>n+r.fps,0)/data.length,2),data.filter(r=>r.brake_ms!=null).length,
+    fresh.length?num(Math.max(...fresh),1):"—"])element(tr,"td",v);
+  const count=data.filter(failed).length;element(tr,"td",count,count?"bad":"good");
+}
+get("motionBlock").hidden=!replay.length;
+const maxGap=Math.max(...replay.flatMap(r=>[r.before_ms,r.after_ms]));
+for(const id of new Set(replay.map(r=>r.case))){
+  const g=element(get("motion"),"div","");element(g,"h3",titles[id]||id);
+  for(const r of replay.filter(r=>r.case===id)){
+    const pair=element(g,"div","","pair");element(pair,"span",r.seed);
+    const bars=element(pair,"div","");rail(bars,r.before_ms,maxGap,true);rail(bars,r.after_ms,maxGap);
+    const v=element(pair,"div","");element(v,"b",num(r.before_ms)+" → "+num(r.after_ms));
+    element(v,"b","缩短 "+num(r.shorter_pct,1)+"%",failed(r)?"bad":"good")
+  }
+}
+if(names.includes("cap3"))get("case").value="cap3";
+render();
+</script>
+</html>

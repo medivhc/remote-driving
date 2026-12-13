@@ -6,7 +6,7 @@ from pathlib import Path
 
 from lab import ROOT, proxy_config, schedule, select
 from lab_report import evaluate, fmt, gaps, network, quantile
-from lab_audit import parity_bytes, targets, pipeline
+from lab_audit import parity_bytes, targets, pipeline, review
 
 
 class Matrix(unittest.TestCase):
@@ -91,6 +91,12 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(targets(row), [])
         row.update(brake_ms=300.001, fresh_ms=2000.01)
         self.assertEqual(targets(row), ["brake_300", "fresh_2000"])
+
+    def test_review_embeds_titles_as_inert_json(self):
+        page = review([], [], [], {"cap3": "</script><script>bad()</script>"})
+        self.assertNotIn("__REVIEW_DATA__", page)
+        self.assertNotIn("<script>bad()", page)
+        self.assertIn(r"\u003c/script>", page)
 
     def test_shortened_parity(self):
         self.assertEqual(parity_bytes(60, 2), 120)
