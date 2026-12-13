@@ -208,7 +208,16 @@ impl Controller {
             loss > 50 && (!two_hops || busy || queue > 20 || report.queue_ms > 25 || late);
         // A growing transport queue corroborated by high frame transit can
         // exhaust a short access queue within one reporting interval.
-        let pressure = two_hops && queue > 35 && transit > 55;
+        // CPU stalls can inflate the local video RTT and the frame sample at
+        // once. For an immediate cut require loss or an independent control RTT rise.
+        let base = up
+            .rtt_ms
+            .saturating_sub(up.queue_ms)
+            .saturating_add(down.rtt_ms.saturating_sub(down.queue_ms));
+        let pressure = two_hops
+            && queue > 35
+            && transit > 55
+            && (loss > 0 || report.rtt_ms.saturating_sub(base) > 25);
         let congested = self.delay_count >= 2 || overflow || pressure;
         let mut reason = if floor == [0; 2] {
             "hold"
@@ -426,6 +435,9 @@ mod tests {
         let mut isolated = Controller::new(6000);
         isolated.update(200, Feedback { queue_ms: 15, ..f }, up, 2400, true);
         assert_eq!(isolated.budget, 6000);
+        let mut transient = Controller::new(6000);
+        transient.update(200, Feedback { rtt_ms: 53, ..f }, up, 1800, true);
+        assert_eq!(transient.budget, 6000);
         let mut legacy = Controller::new(6000);
         legacy.update(200, f, up, 2400, false);
         assert_eq!(legacy.budget, 6000);
