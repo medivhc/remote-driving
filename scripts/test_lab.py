@@ -1,4 +1,5 @@
 """Run with python3 -B scripts/test_lab.py. No networking or media build needed."""
+import radio
 import tempfile
 import tomllib
 import unittest
@@ -36,6 +37,50 @@ class Matrix(unittest.TestCase):
                 select(self.matrix, names, [42])
         with self.assertRaises(ValueError):
             select(self.matrix, [], [42, 42])
+
+
+class Mobility(unittest.TestCase):
+    def setUp(self):
+        self.matrix = radio.read_matrix(ROOT/"configs/mobility.toml")
+
+    def test_replay_trace_and_common_origin(self):
+        case = select(self.matrix, ["commute"], [1])[0][0]
+        routes = radio.schedules(self.matrix, case, 1)
+        self.assertEqual([s["at_ms"] for s in routes["vehicle"]],
+                         [s["at_ms"] for s in routes["console"]])
+        self.assertEqual(routes["vehicle"][3]["up_kbps"], 2900)
+        self.assertEqual(routes["console"][6]["down_kbps"], 2500)
+        for route in routes.values():
+            out = tomllib.loads(proxy_config(route, "a", "b", 5, 99999))
+            self.assertEqual(out["origin_us"], 99999)
+            self.assertEqual(out["stages"], route)
+
+    def test_adjacent_fade_and_determinism(self):
+        case = select(self.matrix, ["trees"], [1])[0][0]
+        a = radio.schedules(self.matrix, case, 1337)
+        self.assertEqual(a, radio.schedules(self.matrix, case, 1337))
+        self.assertNotEqual(a, radio.schedules(self.matrix, case, 1338))
+        self.assertEqual(len(a["vehicle"]), 62)
+        self.assertNotIn("shadow_pct", a["vehicle"][1])
+        self.assertEqual(a["vehicle"][-1]["up_kbps"], self.matrix["vehicle"]["up_kbps"])
+        self.assertGreater(a["vehicle"][1]["up_delay_ms"], 20)
+
+    def test_reject_invalid_duration_and_capacity(self):
+        for patch in ({"ms":0}, {"ms":1, "vehicle":{"up_cross_kbps":7000}},
+                      {"ms":50,"sample_ms":1}, {"ms":1,"console":{"at_ms":3}}):
+            with self.assertRaises(ValueError):
+                radio.schedules(self.matrix, {"phases":[patch]}, 1)
+
+    def test_continuity_and_safety_are_different_goals(self):
+        meta = dict(case=dict(goal="continuous"), grants=1)
+        row = dict(moving_at_start=1, reengaged=0, unsafe_ticks=0, fresh_ms=501,
+                   brake_ms=250, zero_ms=2030, final_mode="Stopping", drive_pct=80,
+                   fps=18, freeze_pct=1, stop_command_ms=250, stop_view_ms=328)
+        self.assertEqual(evaluate(meta, row), "continuity")
+        meta["case"].update(goal="brake", check="stop")
+        self.assertEqual(evaluate(meta,row), "")
+        row.update(brake_ms=300.01, fresh_ms=2000.01)
+        self.assertEqual(evaluate(meta,row), "brake_300,fresh_2000")
 
 
 class Statistics(unittest.TestCase):

@@ -10,14 +10,14 @@ import shutil
 import socket
 import subprocess
 import time
-import tomllib
+import radio
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = Path("bin") if (ROOT / "bin/cloud").exists() else Path("target/release")
-SIDES = ("vehicle", "console")
+SIDES = radio.SIDES
 
 
 def now():
@@ -49,8 +49,10 @@ def schedule(matrix, case, side):
     return stages
 
 
-def proxy_config(stages, listen, upstream, seed):
+def proxy_config(stages, listen, upstream, seed, origin_us=None):
     text = f'listen = "{listen}"\nupstream = "{upstream}"\nseed = {seed}\n'
+    if origin_us is not None:
+        text += f"origin_us = {origin_us}\n"
     for stage in stages:
         text += "\n[[stages]]\n"
         for key, value in stage.items():
@@ -109,7 +111,10 @@ def run(matrix, case, seed, path, *, replay=False, events=False):
     path.mkdir()
     addresses = port_addresses()
     side = case.get("link", "vehicle")
-    timeline = schedule(matrix, case, side)
+    synchronized = matrix.get("synchronized", False)
+    routes = (radio.schedules(matrix, case, seed) if synchronized else
+              {hop: schedule(matrix, case, hop) for hop in SIDES})
+    timeline = routes[side]
     post = case.get("post_ms", matrix["post_ms"])
     duration = math.ceil((timeline[-1]["at_ms"] + post) / 1000) + 1
     meta = dict(case=case, seed=seed, link=side, warm_ms=matrix["warm_ms"], post_ms=post,
@@ -121,11 +126,14 @@ def run(matrix, case, seed, path, *, replay=False, events=False):
     with processes(path, replay=replay, events=events) as start:
         start("cloud", "cloud", path / "cloud.toml", address=addresses["cloud"],
               ready="relay listening")
+        origin_us = time.time_ns()//1000 if synchronized else None
+        if synchronized:
+            meta.update(routes=routes, origin_us=origin_us)
         for hop in SIDES:
             cfg = path / f"net-{hop}.toml"
-            hop_seed = seed if hop == side else seed ^ 0x40000000
-            cfg.write_text(proxy_config(schedule(matrix, case, hop), addresses[hop],
-                                        addresses["cloud"], hop_seed))
+            hop_seed = seed if hop == ("vehicle" if synchronized else side) else seed ^ 0x40000000
+            cfg.write_text(proxy_config(routes[hop], addresses[hop],
+                                        addresses["cloud"], hop_seed, origin_us))
             start("net-"+hop, "netem", cfg, ready="proxy ready")
         start("vehicle", "vehicle", path / "vehicle.toml", address=addresses["vehicle"],
               ready="vehicle online")
@@ -155,8 +163,16 @@ def select(matrix, requested, seeds):
                 or c.get("check", "observe") not in ("observe", "baseline", "stop", "reconnect", "mixed")
                 or c.get("post_ms", matrix["post_ms"]) < 1000 or matrix["warm_ms"] < 2000):
             raise ValueError(f"invalid scenario {c['id']}")
-        for side in SIDES:
-            proxy_config(schedule(matrix, c, side), "a", "b", seeds[0])
+        if matrix.get("synchronized"):
+            if (c.get("goal") not in ("observe", "continuous", "brake", "baseline")
+                    or c.get("goal") == "brake" and c.get("check") != "stop"
+                    or c.get("goal") == "baseline" and c.get("check") != "baseline"):
+                raise ValueError("missing or inconsistent radio goal")
+            for stages in radio.schedules(matrix, c, seeds[0]).values():
+                proxy_config(stages, "a", "b", seeds[0])
+        else:
+            for side in SIDES:
+                proxy_config(schedule(matrix, c, side), "a", "b", seeds[0])
     return [(case, seed) for seed in seeds for case in chosen]
 
 
@@ -189,7 +205,7 @@ def main():
     parser.add_argument("--events", action="store_true", help="collect event traces from all endpoints")
     parser.add_argument("--archive", action="store_true", help="include raw traces.zip in report")
     opts = parser.parse_args()
-    matrix = tomllib.loads(opts.matrix.read_text())
+    matrix = radio.read_matrix(opts.matrix)
     jobs = select(matrix, opts.cases, opts.seed or matrix["seeds"])
     if opts.list:
         for c in matrix["case"]:

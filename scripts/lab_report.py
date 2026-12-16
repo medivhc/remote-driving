@@ -135,6 +135,17 @@ def evaluate(meta, row):
         checks.append("no_fresh_frame")
     if row["brake_ms"] is not None and (row["zero_ms"] is None or row["final_mode"] != "Stopping"):
         checks.append("stop_not_latched")
+    goal = meta["case"].get("goal")
+    if goal == "continuous":
+        if row["drive_pct"] != 100 or row["brake_ms"] is not None:
+            checks.append("continuity")
+        if row["fps"] < 18 or row["freeze_pct"] > 1:
+            checks.append("video")
+    if goal == "brake":
+        if row["brake_ms"] is None or row["brake_ms"] > 300:
+            checks.append("brake_300")
+        if row["fresh_ms"] is None or row["fresh_ms"] > 2000:
+            checks.append("fresh_2000")
     if kind == "baseline":
         if (row["fps"] < 28 or row["p95_ms"] is None or row["p95_ms"] > 180
                 or row["min_height"] != 720 or row["drive_pct"] != 100
@@ -207,6 +218,22 @@ def analyze(path):
                unsafe_ticks=sum(map(unsafe_sample, active)),
                max_tick_ms=max(y["ms"]-x["ms"] for x, y in zip(car, car[1:])),
                max_late_ms=max(r["late_us"] for r in net+other)/1000)
+    if "routes" in meta:
+        # Keep the original counters for the chosen hop, plus all four paths.
+        for hop, data in ((side, net), ("console" if side == "vehicle" else "vehicle", other)):
+            require(data[0]["origin_us"] == meta["origin_us"], "unsynchronized proxies")
+            stages = meta["routes"][hop]
+            expected = [s["at_ms"] for s in stages]
+            for direction in ("up", "down"):
+                intervals = [r for r in data if r["direction"] == direction]
+                require([r["begin_ms"] for r in intervals if r["stage_ms"] == r["begin_ms"]] == expected,
+                        f"missing stage on {hop} {direction}")
+                parts = [r for r in intervals if a <= r["begin_ms"]*1000 and r["end_ms"]*1000 <= b]
+                require(sum(t["end_ms"]-t["begin_ms"] for t in parts)*1000 == b-a, "incomplete route")
+                prefix = hop+"_"+direction+"_"
+                for k in (*COUNTERS, "retries", "retry_bytes", "grant_wait_us"):
+                    row[prefix+k] = sum(t[k] for t in parts)
+                row[prefix+"peak_ms"] = max(t["peak_queue_us"] for t in parts)/1000
     row["issues"] = evaluate(meta, row)
     ticks = []
     for interval in net:

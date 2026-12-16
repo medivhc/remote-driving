@@ -1,0 +1,70 @@
+# Both links use one monotonic offset. All rows are synthetic scenarios.
+synchronized = true
+warm_ms = 3500
+post_ms = 3000
+seeds = [1709, 2713, 3907]
+vehicle = { up_kbps = 6500, down_kbps = 22000, rtt_ms = 40, jitter_ms = 2, loss_percent = 0.0, grant_ms = 3 }
+console = { up_kbps = 18000, down_kbps = 20000, rtt_ms = 10, jitter_ms = 1, loss_percent = 0.0 }
+
+[[case]]
+id = "metro"
+title = "异地回传与稀疏残余丢包"
+goal = "continuous"
+phases = [
+  { ms = 6500, sample_ms = 250, vehicle = { rtt_ms = 98, shadow_pct = 18, up_loss_percent = 0.35, up_retry_percent = 5.0, grant_ms = 5 }, console = { rtt_ms = 18, jitter_ms = 3 } }
+]
+
+[[case]]
+id = "trees"
+title = "沿路遮挡与相关衰落"
+goal = "continuous"
+phases = [
+  { ms = 2000, sample_ms = 100, vehicle = { up_kbps = 5300, shadow_pct = 35, up_retry_percent = 4.0 } },
+  { ms = 2500, sample_ms = 100, vehicle = { up_kbps = 5000, shadow_pct = 55, grant_ms = 5, up_retry_percent = 8.0, up_loss_percent = 0.2 } },
+  { ms = 1500, sample_ms = 100, vehicle = { shadow_pct = 25, up_retry_percent = 3.0 } }
+]
+
+[[case]]
+id = "rush"
+title = "晚高峰争用和深队列"
+goal = "observe"
+phases = [
+  { ms = 1800, sample_ms = 200, vehicle = { up_cross_kbps = 2600, shadow_pct = 20, up_retry_percent = 3.0, queue_ms = 160 } },
+  { ms = 2200, sample_ms = 200, vehicle = { up_cross_kbps = 3350, shadow_pct = 24, up_retry_percent = 5.0, queue_ms = 160 } },
+  { ms = 2000, sample_ms = 200, vehicle = { up_cross_kbps = 2000, shadow_pct = 20 }, console = { down_cross_kbps = 16000, down_retry_percent = 5.0 } }
+]
+
+[[case]]
+id = "commute"
+title = "车云上行与云控下行瓶颈迁移"
+trace = "commute.csv"
+goal = "observe"
+
+[[case]]
+id = "switch"
+title = "基站切换与切换后乱序"
+goal = "observe"
+phases = [
+  { ms = 1400, sample_ms = 200, vehicle = { up_kbps = 4700, shadow_pct = 30, up_retry_percent = 6.0 } },
+  { ms = 85, vehicle = { blackout = true } },
+  { ms = 900, vehicle = { up_kbps = 4600, rtt_ms = 76, jitter_ms = 9, reorder = true, reorder_percent = 2.0, hold_ms = 22, duplicate_percent = 0.5, up_retry_percent = 8.0 } },
+  { ms = 3000, sample_ms = 250, vehicle = { rtt_ms = 65, shadow_pct = 20, up_retry_percent = 3.0 } }
+]
+
+[[case]]
+id = "tunnel"
+title = "隧道断网与两端分步恢复"
+check = "stop"
+goal = "brake"
+post_ms = 4500
+phases = [
+  { ms = 1150, vehicle = { blackout = true }, console = { down_cross_kbps = 14000 } },
+  { ms = 250, vehicle = { up_blackout = true, down_kbps = 1200, rtt_ms = 95 }, console = { down_kbps = 4000 } }
+]
+
+[[case]]
+id = "reference"
+title = "正常接入与周期授权"
+check = "baseline"
+goal = "baseline"
+phases = [{ ms = 6500 }]
