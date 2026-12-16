@@ -14,6 +14,19 @@ pub struct Pending {
 }
 
 impl Pending {
+    /// Leave headroom for the deltas after a large primary refresh. Never
+    /// increase the negotiated rate or stretch an IDR beyond an 85 ms
+    /// serialization budget if it would fit at the original rate.
+    pub fn rate(&self, lane_kbps: u32, smooth_primary: bool) -> u32 {
+        if !smooth_primary || !self.header.key {
+            return lane_kbps;
+        }
+        // Use the original charged size throughout, even after most of the
+        // shards have gone out. Using bytes left would slow the tail.
+        let required = (self.bytes as u64 * 8).div_ceil(85);
+        u64::from(lane_kbps).min(required.max(4400)) as u32
+    }
+
     pub fn new(header: Header, mut packets: Vec<Bytes>, interleave: bool) -> Self {
         let stride = GROUP + usize::from(header.parity);
         let protect = interleave && header.parity > 0;
@@ -106,7 +119,8 @@ impl Pacer {
                 continue;
             }
             p.left -= n + 48;
-            self.charge(now, n + 48, lane.kbps);
+            let rate = p.rate(lane.kbps, lane.smooth_idr && index == lane.main);
+            self.charge(now, n + 48, rate);
             if p.spread_short && !p.packets.is_empty() {
                 // A single small group has no other groups to interleave.
                 // Give Quinn a scheduling opportunity between redundant shards.
@@ -138,6 +152,7 @@ pub struct Lane<'a> {
     pub main: usize,
     pub kbps: u32,
     pub paced: bool,
+    pub smooth_idr: bool,
     pub serial: &'a mut u64,
     pub last_refresh: &'a mut u64,
 }
@@ -212,6 +227,41 @@ mod tests {
         let parts = media::split(h, &[8; 60], &mut 0).unwrap();
         assert!(Pending::new(h, parts.clone(), true).spread_short);
         assert!(!Pending::new(h, parts, false).spread_short);
+    }
+    #[test]
+    fn spread_refresh_before_the_first_congestion_report() {
+        // cap3-606: the 33,962-byte IDR cost 47,602 bytes with protection.
+        let h = Header {
+            key: true,
+            parity: 2,
+            ..Default::default()
+        };
+        let mut p = Pending::new(h, media::split(h, &[0; 33962], &mut 0).unwrap(), true);
+        assert_eq!(p.bytes, 47602);
+        let nominal = p.rate(5900, false);
+        let paced = p.rate(5900, true);
+        assert_eq!(nominal, 5900);
+        assert!(Pacer::delay_us(p.bytes, paced) <= 85_000);
+        // A half-rate link needs at least 20 ms less queue space for
+        // this refresh, before considering credit and transport timing.
+        let excess = |rate| Pacer::delay_us(p.bytes, 3000) - Pacer::delay_us(p.bytes, rate);
+        assert!(excess(nominal) >= excess(paced) + 20_000);
+        p.left = 1000;
+        assert_eq!(p.rate(5900, true), paced);
+        assert_eq!(p.rate(2900, true), 2900);
+        p.header.key = false;
+        assert_eq!(p.rate(5900, true), 5900);
+    }
+    #[test]
+    fn refresh_pacing_respects_large_frame_and_lower_rate_limits() {
+        let h = Header {
+            key: true,
+            ..Default::default()
+        };
+        let p = Pending::new(h, media::split(h, &[0; 55_000], &mut 0).unwrap(), true);
+        assert!(p.rate(5900, true) > 4400);
+        assert!(Pacer::delay_us(p.bytes, p.rate(5900, true)) <= 85_000);
+        assert_eq!(p.rate(4900, true), 4900);
     }
     #[test]
     fn bounded_credit_and_rate() {

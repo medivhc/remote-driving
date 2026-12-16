@@ -114,6 +114,7 @@ fn video(state: Shared) -> Result<()> {
     let mut epoch = 0;
     let mut pacer = Pacer::default();
     let paced = transport::enabled("RD_PACING");
+    let smooth_idr = paced && transport::enabled("RD_IDR_PACING");
     let protect_idr = transport::enabled("RD_IDR_FEC");
     let interleave = transport::enabled("RD_INTERLEAVE");
     let shed = transport::enabled("RD_AUX_SHED");
@@ -149,19 +150,19 @@ fn video(state: Shared) -> Result<()> {
             main,
             kbps,
             paced,
+            smooth_idr,
             serial: &mut serial,
             last_refresh: &mut last_refresh,
         };
         pacer.pump(&mut tracks, &mut lane);
         let backlog = 65536usize.saturating_sub(conn.datagram_send_buffer_space());
         let queue_us = Pacer::delay_us(backlog, kbps);
-        let primary_left = tracks[main].pending.as_ref().map_or(0, |p| p.left);
+        let primary_us = tracks[main]
+            .pending
+            .as_ref()
+            .map_or(0, |p| Pacer::delay_us(p.left, p.rate(kbps, smooth_idr)));
         let allowed = if shed {
-            pacer.auxiliaries(
-                origin.elapsed().as_micros() as u64,
-                queue_us,
-                Pacer::delay_us(primary_left, kbps),
-            )
+            pacer.auxiliaries(origin.elapsed().as_micros() as u64, queue_us, primary_us)
         } else {
             3
         };

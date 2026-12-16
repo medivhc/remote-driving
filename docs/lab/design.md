@@ -160,6 +160,7 @@ python3 -B scripts/lab_audit.py logs/full logs/extra \
 | `RD_AUX_SHED` | 车端 | `0` 停用积压触发的辅路暂停，档位本身仍会限制辅路 |
 | `RD_FAST_KEY` | 车端、控制端 | `0` 只依赖周期反馈，主路主动刷新最短间隔恢复到 240 ms |
 | `RD_FEC` | 车端 | `adaptive`、`key` 或默认 `reference` |
+| `RD_IDR_PACING` | 车端 | `0` 取消主路关键帧的额外峰值限制，保留通用节奏控制 |
 | `RD_IDR_FEC` | 车端 | `0` 关闭 4 档主路 IDR 预置的第二片校验，保留自适应纠错 |
 | `RD_INTERLEAVE` | 车端 | `0` 关闭跨组交错和小分片额外间隔，仍保留原有校验片 |
 | `RD_HOP_CC` | 车端 | `0` 回到只用首跳路径和控制端反馈的调节规则，仍使用新版接收统计 |
