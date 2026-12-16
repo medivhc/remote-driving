@@ -26,6 +26,7 @@ struct Config {
     listen: SocketAddr,
     upstream: SocketAddr,
     seed: u64,
+    origin_us: Option<u64>,
     stages: Vec<Stage>,
 }
 type Pending = Reverse<(Instant, u64, bool, SocketAddr, Vec<u8>)>;
@@ -54,7 +55,7 @@ async fn main() -> Result<()> {
     if let Some(out) = &mut trace {
         writeln!(
             out,
-            "origin_us,begin_ms,end_ms,stage_ms,direction,rx,rx_bytes,tx,tx_bytes,overflow,loss,blocked,flushed,held,copies,errors,peak_queue_us,pending,late_us"
+            "origin_us,begin_ms,end_ms,stage_ms,direction,rx,rx_bytes,tx,tx_bytes,overflow,loss,blocked,flushed,held,copies,errors,peak_queue_us,pending,late_us,retries,retry_bytes,grant_wait_us"
         )?;
     }
     let front = UdpSocket::bind(cfg.listen).await?;
@@ -65,6 +66,23 @@ async fn main() -> Result<()> {
     let mut pending = [0usize; 2];
     let (mut start, mut origin_us, mut stage, mut sequence) = (None, 0, 0, 0u64);
     let (mut begin, mut boundary) = (0, 1000u64);
+    // The runner sets one origin for both proxies before spawning them.
+    // Convert it once, then depend only on the local monotonic clock.
+    if let Some(origin) = cfg.origin_us {
+        let now = Instant::now();
+        let wall = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)?
+            .as_micros() as u64;
+        ensure!(
+            origin <= wall && wall - origin < 5_000_000,
+            "stale lab origin"
+        );
+        start = Some(now - Duration::from_micros(wall - origin));
+        origin_us = u128::from(origin);
+        if let Some(next) = cfg.stages.get(1) {
+            boundary = boundary.min(next.at_ms);
+        }
+    }
     let mut buf = [0; 65536];
     info!(listen=%cfg.listen,upstream=%cfg.upstream,seed=cfg.seed,"proxy ready");
     loop {
@@ -105,7 +123,7 @@ async fn main() -> Result<()> {
                     let direction = ["down", "up"][i];
                     writeln!(
                         out,
-                        "{origin_us},{begin},{boundary},{},{direction},{},{},{},{},{},{},{},{},{},{},{},{},{},{late}",
+                        "{origin_us},{begin},{boundary},{},{direction},{},{},{},{},{},{},{},{},{},{},{},{},{},{late},{},{},{}",
                         cfg.stages[stage].at_ms,
                         s.rx,
                         s.rx_bytes,
@@ -119,7 +137,10 @@ async fn main() -> Result<()> {
                         s.copies,
                         s.errors,
                         s.peak_queue_us,
-                        pending[i]
+                        pending[i],
+                        s.retries,
+                        s.retry_bytes,
+                        s.grant_wait_us
                     )?;
                 }
             }
@@ -172,9 +193,16 @@ async fn main() -> Result<()> {
                 });
             }
             let i = usize::from(up);
-            if let Some((at, copy)) =
-                paths[i].schedule(now, body.len() as u64 + 28, &cfg.stages[stage])
-            {
+            if let Some((at, copy)) = paths[i].schedule_route(
+                now,
+                body.len() as u64 + 28,
+                start.unwrap(),
+                if cfg.origin_us.is_some() {
+                    &cfg.stages[stage..]
+                } else {
+                    &cfg.stages[stage..=stage]
+                },
+            ) {
                 ensure!(queue.len() + 2 <= 16384, "proxy in-flight limit exceeded");
                 if copy {
                     sequence += 1;

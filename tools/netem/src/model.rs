@@ -36,8 +36,23 @@ pub struct Stage {
     hold_ms: u64,
     #[serde(default)]
     duplicate_percent: f64,
+    #[serde(default)]
+    up_cross_kbps: u32,
+    #[serde(default)]
+    down_cross_kbps: u32,
+    #[serde(default)]
+    grant_ms: u64,
+    #[serde(default)]
+    up_retry_percent: f64,
+    #[serde(default)]
+    down_retry_percent: f64,
+    #[serde(default = "retry_delay")]
+    retry_ms: u64,
     // None = independent losses. Otherwise mean bad run length in packets.
     burst_packets: Option<u32>,
+}
+fn retry_delay() -> u64 {
+    8
 }
 fn down_rate() -> u32 {
     50_000
@@ -58,6 +73,13 @@ impl Stage {
                 self.down_blackout
             }
     }
+    fn rate(&self, up: bool) -> u64 {
+        u64::from(if up {
+            self.up_kbps - self.up_cross_kbps
+        } else {
+            self.down_kbps - self.down_cross_kbps
+        })
+    }
     fn loss(&self, up: bool) -> f64 {
         let override_pct = if up {
             self.up_loss_percent
@@ -69,8 +91,10 @@ impl Stage {
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.at_ms <= 86_400_000
-                && self.up_kbps > 0
-                && self.down_kbps > 0
+                && self.up_kbps > self.up_cross_kbps
+                && self.down_kbps > self.down_cross_kbps
+                && self.grant_ms <= 100
+                && self.retry_ms <= 500
                 && self.rtt_ms <= 5000
                 && self.jitter_ms <= 1000
                 && self.queue_ms <= 5000
@@ -85,6 +109,8 @@ impl Stage {
             self.down_loss_percent.unwrap_or_default(),
             self.reorder_percent,
             self.duplicate_percent,
+            self.up_retry_percent,
+            self.down_retry_percent,
         ] {
             ensure!((0.0..=100.0).contains(&value), "invalid percentage");
         }
@@ -116,6 +142,9 @@ pub struct Stats {
     pub copies: u64,
     pub errors: u64,
     pub peak_queue_us: u64,
+    pub retries: u64,
+    pub retry_bytes: u64,
+    pub grant_wait_us: u64,
 }
 
 pub struct Path {
@@ -159,7 +188,43 @@ impl Path {
             self.rng.gen_bool(p)
         }
     }
-    pub fn schedule(&mut self, now: Instant, bytes: u64, s: &Stage) -> Option<(Instant, bool)> {
+    #[cfg(test)]
+    fn schedule(&mut self, now: Instant, bytes: u64, s: &Stage) -> Option<(Instant, bool)> {
+        self.schedule_route(now, bytes, now, std::slice::from_ref(s))
+    }
+
+    /// Earliest FIFO completion. Work is in milli-bits (kbps * microseconds).
+    /// A queued packet may start several samples later than its arrival.
+    fn finish(&self, zero: Instant, start: Instant, bytes: u64, route: &[Stage]) -> Instant {
+        let mut t = start.duration_since(zero).as_micros() as u64;
+        let mut work = bytes * 8000;
+        let mut i = route
+            .partition_point(|s| s.at_ms * 1000 <= t)
+            .saturating_sub(1);
+        loop {
+            let rate = route[i].rate(self.up);
+            let duration = work.div_ceil(rate);
+            if let Some(next) = route.get(i + 1) {
+                let remaining = next.at_ms * 1000 - t;
+                if remaining < duration {
+                    work -= remaining * rate;
+                    t += remaining;
+                    i += 1;
+                    continue;
+                }
+            }
+            return zero + Duration::from_micros(t + duration);
+        }
+    }
+
+    pub fn schedule_route(
+        &mut self,
+        now: Instant,
+        bytes: u64,
+        zero: Instant,
+        route: &[Stage],
+    ) -> Option<(Instant, bool)> {
+        let s = &route[0];
         self.stats.rx += 1;
         self.stats.rx_bytes += bytes;
         if s.blocked(self.up) {
@@ -172,8 +237,21 @@ impl Path {
             return None;
         }
         self.stats.peak_queue_us = self.stats.peak_queue_us.max(wait.as_micros() as u64);
-        let rate = if self.up { s.up_kbps } else { s.down_kbps };
-        self.free = now + wait + Duration::from_micros((bytes * 8000).div_ceil(rate as u64));
+        let pct = if self.up {
+            s.up_retry_percent
+        } else {
+            s.down_retry_percent
+        };
+        let retry = pct > 0. && self.rng.gen_bool(pct / 100.);
+        let extra = if retry { bytes } else { 0 };
+        self.stats.retries += u64::from(retry);
+        self.stats.retry_bytes += extra;
+        let start = now + wait;
+        self.free = if route.len() == 1 {
+            start + Duration::from_micros(((bytes + extra) * 8000).div_ceil(s.rate(self.up)))
+        } else {
+            self.finish(zero, start, bytes + extra, route)
+        };
         if self.lost(s) {
             self.stats.loss += 1;
             return None;
@@ -186,7 +264,18 @@ impl Path {
         let base = fixed.map_or(s.rtt_ms * 500, |ms| ms * 1000);
         let jitter = self.rng.gen_range(0..=s.jitter_ms * 2) * 1000;
         let delay = (base + jitter).saturating_sub(s.jitter_ms * 1000);
-        let at = self.free + Duration::from_micros(delay);
+        // The scheduler releases completed packets in batches. Grant waiting
+        // and the retry feedback delay overlap serialization of later packets.
+        let ready = self.free + Duration::from_millis(if retry { s.retry_ms } else { 0 });
+        let grant = s.grant_ms * 1000;
+        let at = if grant > 0 {
+            let elapsed = ready.duration_since(zero).as_micros() as u64;
+            let wait = (grant - elapsed % grant) % grant;
+            self.stats.grant_wait_us += wait;
+            ready + Duration::from_micros(wait)
+        } else {
+            ready
+        } + Duration::from_micros(delay);
         self.last = if s.reorder { at } else { at.max(self.last) };
         // Inject delayed packets and duplicates after the bottleneck, without
         // making following packets wait for the extra delay.
@@ -278,9 +367,48 @@ mod tests {
         assert!((4.5..5.5).contains(&(a.stats.loss as f64 / f64::from(runs))));
     }
     #[test]
+    fn charged_work_crosses_service_boundaries_even_when_queued() {
+        let t = Instant::now();
+        let mut up = Path::new(true, 0, t);
+        let mut route = [stage("up_cross_kbps=500"), stage(""), stage("")];
+        route[1].at_ms = 4;
+        route[1].up_kbps = 2000;
+        route[2].at_ms = 6;
+        // First 4ms serve 2kb, next 2ms serve 4kb, final 2ms serve 2kb.
+        for ms in [33, 41] {
+            assert_eq!(
+                up.schedule_route(t, 1000, t, &route).unwrap().0 - t,
+                Duration::from_millis(ms)
+            );
+        }
+    }
+    #[test]
+    fn retry_consumes_capacity_and_aligns_to_grant_only_on_configured_direction() {
+        let t = Instant::now();
+        let s = stage("up_retry_percent=100.0\nretry_ms=8\ngrant_ms=10\ndown_kbps=1000");
+        let mut up = Path::new(true, 2, t);
+        let mut down = Path::new(false, 2, t);
+        assert_eq!((up.schedule(t, 1000, &s).unwrap().0 - t).as_millis(), 55);
+        assert_eq!((down.schedule(t, 1000, &s).unwrap().0 - t).as_millis(), 35);
+        assert_eq!((up.free - t).as_millis(), 16);
+        assert_eq!(
+            (
+                up.stats.retries,
+                up.stats.retry_bytes,
+                up.stats.grant_wait_us
+            ),
+            (1, 1000, 6000)
+        );
+        assert_eq!(down.stats.retries, 0);
+    }
+    #[test]
     fn rejects_bad_profiles() {
         for extra in [
             "down_kbps=0",
+            "up_cross_kbps=1000",
+            "down_retry_percent=101.0",
+            "grant_ms=101",
+            "retry_ms=501",
             "down_loss_percent=nan",
             "duplicate_percent=101.0",
             "burst_packets=1",

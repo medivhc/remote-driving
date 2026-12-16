@@ -110,6 +110,29 @@ def losses():
             yield name+"_length", "packets", runs, target, len(lost)/runs, target*.25
 
 
+def radio():
+    # Observe arrivals, independently of the proxy counters. With every packet
+    # retried, 4 Mbps minus 1 Mbps cross traffic delivers 1.5 Mbps of originals.
+    with link(up_kbps=4000, up_cross_kbps=1000, up_retry_percent=100., grant_ms=5) as pair:
+        seq = stream(*pair, 972, 500, 1000)
+        arrivals = [t for t, _ in seq if .2 < t < 1.9]
+        kbps = 8 * (len(arrivals)-1) / (arrivals[-1]-arrivals[0])
+        yield "radio_capacity", "kbps", len(arrivals), 1500, kbps, 75
+    with link(up_kbps=1000, up_retry_percent=100., retry_ms=12) as (src, dst):
+        dst.settimeout(1)
+        samples = []
+        for _ in range(24):
+            start = time.monotonic()
+            src.send(bytes(972))
+            dst.recv(1024)
+            samples.append((time.monotonic()-start)*1000)
+        yield "radio_retry_delay", "ms", len(samples), 2*8+12, median(samples), 5
+    with link(grant_ms=20) as pair:
+        arrivals = stream(*pair, 64, 500, 350)
+        intervals = [1000*(b[0]-a[0]) for a,b in zip(arrivals, arrivals[1:]) if b[0]-a[0] > .008]
+        yield "radio_grant_period", "ms", len(intervals), 20, median(intervals), 4
+
+
 def main():
     os.chdir(ROOT)
     parser = argparse.ArgumentParser(description=__doc__)
@@ -122,7 +145,7 @@ def main():
     with args.out.open("w", newline="") as output:
         writer = csv.writer(output, lineterminator="\n")
         writer.writerow(("probe", "unit", "n", "target", "actual", "tolerance", "pass"))
-        for group in (rates, delays, losses):
+        for group in (rates, delays, losses, radio):
             for name, unit, n, target, value, tolerance in group():
                 ok = abs(value-target) <= tolerance
                 failed += not ok
