@@ -1,0 +1,11 @@
+case,front,rear,left,right,main_fps,p95_ms,final_mode,speed_cms
+baseline,336,166,165,161,28.33,70,Driving,555
+freeze,108,53,51,47,15.67,68,Stopping,0
+emergency,195,96,94,90,28.32,69,Monitor,0
+exclusive,166,81,79,75,28.27,67,Driving,555
+identity,109,53,52,48,28.23,71,Driving,467
+slow_link,18,0,0,0,4.73,194,Driving,555
+slow_observer,222,110,108,105,28.19,71,Driving,555
+outage,225,97,94,94,18.89,67,Stopping,0
+weak,372,80,79,75,12.86,153,Stopping,0
+reconnect,354,177,172,168,16.95,67,Stopping,0

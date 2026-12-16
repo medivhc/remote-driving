@@ -1,8 +1,10 @@
 # 弱网远控视频评测报告
 
+> 本页保留首版的 54 轮实测。查看协议 v2 的[实施与回归结果](v2/README.md)，包括 75 轮闭环测试、9 组固定运动对照和各阶段失败记录。
+
 2026 年 12 月 13 日 UTC　·　[实测程序 cae95b1](https://github.com/medivhc/remote-driving/tree/cae95b1)　·　18 个场景，54 轮
 
-[下一版改进方案](improvement-plan.md) · [改进方案 PDF](improvement-plan.pdf) · [评测报告 PDF](report.pdf) · [离线交互报告](index.html) · [完整结果表](results.md) · [实验设计与复算命令](design.md)
+[改进方案](improvement-plan.md) · [改进方案 PDF](improvement-plan.pdf) · [评测报告 PDF](report.pdf) · [离线交互报告](index.html) · [完整结果表](results.md) · [实验设计与复算命令](design.md)
 
 **基线的时延达到目标，帧率仍有波动。弱网下能触发停车并恢复监看，连续驾驶能力不足。** 在本次运动负载下，仅把车端上行从 6 Mbps 降到 3 Mbps，或仅增加 1% 的独立上行丢包，两种条件各 3 轮都触发了制动。不得从本次试验推导出实车可用的带宽下限或安全车速。
 

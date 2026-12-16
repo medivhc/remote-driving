@@ -8,7 +8,7 @@ Linux 车端渲染可驾驶的封闭场地，将四路 H.264 视频经 QUIC 云�
 
 ![三端联调时的 SDL 控制台](docs/console.png)
 
-[三端设计与协议](docs/design.md) · [弱网实验报告](docs/lab/README.md) · [模拟器设计](docs/lab/design.md) · [早期联调报告](docs/report.md)
+[最新回归报告](docs/lab/v2/README.md) · [回归报告 PDF](docs/lab/v2/report.pdf) · [离线交互报告](docs/lab/v2/review.html) · [三端设计与协议](docs/design.md) · [模拟器设计](docs/lab/design.md)
 
 ## 在 Linux 上运行
 
@@ -86,7 +86,9 @@ python3 scripts/lab.py --events --archive
 
 每批次写入单独的 logs/lab-* 目录。在其 report 子目录打开 index.html 逐轮查看曲线。发生指标未达标时仍会写出报告并返回非零退出码。使用 `--events` 可记录三端逐帧事件。使用 `--replay` 可在禁止接管的条件下回放固定运动轨迹。[新门槛和复算说明](docs/lab/design.md#v2-验收)包含独立的连续驾驶与恢复检查。
 
-[中文评测与结论](docs/lab/README.md) · [下一版改进方案](docs/lab/improvement-plan.md) · [PDF](docs/lab/report.pdf) · [逐轮 CSV](docs/lab/runs.csv) · [自定义场景与统计口径](docs/lab/design.md) · [默认矩阵](configs/lab.toml)
+[75 轮验收表](docs/lab/v2/assessment.csv) · [原始测量与复算](docs/lab/v2/raw/README.md) · [默认矩阵](configs/lab.toml) · [自定义场景与统计口径](docs/lab/design.md)
+
+[改进方案](docs/lab/improvement-plan.md) · [首版弱网评测](docs/lab/README.md) · [早期联调报告](docs/report.md)
 
 云端可选 `RD_OBSERVER_PREVIEW=1`，为拥塞的旁观连接提供 256×144 单路监看预览，最高 5 FPS。预览帧不能用于驾驶。此功能默认关闭，详见[处理范围和限制](docs/design.md#低速旁观端)。
 
