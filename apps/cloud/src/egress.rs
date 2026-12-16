@@ -39,6 +39,7 @@ pub struct Egress {
     sent: u64,
     lost: u64,
     shed: u32,
+    loss: transport::loss::LossWindow,
     pub pressure: bool,
     pub peak: usize,
 }
@@ -79,8 +80,8 @@ impl Egress {
         let backlog = self
             .peak
             .max(65536usize.saturating_sub(conn.datagram_send_buffer_space()));
-        let loss = if sent >= 8 && self.last_sample.is_some() {
-            (lost * 1000 / sent).min(1000) as u16
+        let loss = if self.last_sample.is_some() {
+            self.loss.sample(sent, lost)
         } else {
             0
         };

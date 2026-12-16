@@ -7,6 +7,7 @@ pub struct Window {
     finalized: Option<u64>,
     seal: Option<u64>,
     bytes: u64,
+    loss: transport::loss::LossWindow,
     // Monotonic minimum of recent transit times, independent of fixed propagation.
     floor: VecDeque<(u64, u16)>,
     transit: Vec<u16>,
@@ -59,7 +60,7 @@ impl Window {
                 received += 1;
             }
             if (8..=4096).contains(&n) {
-                loss = ((n - received) * 1000 / n) as u16;
+                loss = self.loss.sample(n, n - received);
             }
             self.finalized = Some(end);
         }

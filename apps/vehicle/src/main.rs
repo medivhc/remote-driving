@@ -278,9 +278,10 @@ fn video(state: Shared) -> Result<()> {
 }
 async fn session(mut link: Link, state: &Shared, bandwidth: u32) -> Result<()> {
     let mut timer = transport::interval(TICK_MS);
-    let mut ctrl = Controller::new(bandwidth);
+    let mut ctrl = Controller::new(bandwidth).with_mobile(transport::enabled("RD_MOBILE_CC"));
     let (mut epoch, mut lease) = (0, 0);
     let mut prior = link.video.stats();
+    let mut loss = transport::loss::LossWindow::default();
     let two_hops = transport::enabled("RD_HOP_CC");
     let mut last_report = 0;
     let mut last_sequence = 0;
@@ -338,7 +339,7 @@ async fn session(mut link: Link, state: &Shared, bandwidth: u32) -> Result<()> {
                             rtt_ms:path.rtt.as_millis().min(65535) as u16,
                             queue_ms:path.rtt.saturating_sub(path.min_rtt).as_millis().min(65535) as u16,
                             backlog_bytes:65536usize.saturating_sub(link.video.datagram_send_buffer_space()) as u32,
-                            loss_permille:if sent>=8{(lost*1000/sent).min(1000) as u16}else{0},
+                            loss_permille:loss.sample(sent,lost),
                             shed:0,
                         };
                         last_report=now;

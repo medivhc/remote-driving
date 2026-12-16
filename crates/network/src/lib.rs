@@ -145,6 +145,8 @@ pub struct Controller {
     last_cut: u64,
     delay_count: u8,
     floor: DelayFloor,
+    mobile: bool,
+    last_burst: Option<u64>,
 }
 impl Controller {
     pub fn new(kbps: u32) -> Self {
@@ -158,8 +160,15 @@ impl Controller {
             last_cut: 0,
             delay_count: 0,
             floor: Default::default(),
+            mobile: true,
+            last_burst: None,
         }
     }
+    pub fn with_mobile(mut self, enabled: bool) -> Self {
+        self.mobile = enabled;
+        self
+    }
+
     /// Feedback has two independent QUIC paths plus the end-to-end control RTT.
     /// The delivery rate can also be source limited (e.g. a stationary camera).
     pub fn update(
@@ -189,12 +198,26 @@ impl Controller {
         let backlog = up.backlog_bytes.max(down.backlog_bytes);
         let busy = backlog > 12288 || down.shed > 0;
         let late = self.rtt >= 200;
-        // A late control path, a drop or active backlog cancels the correction.
-        // Never apply a path correction to the guard or to the control RTT.
+        let base = up
+            .rtt_ms
+            .saturating_sub(up.queue_ms)
+            .saturating_add(down.rtt_ms.saturating_sub(down.queue_ms));
+        // Compare independent control RTT to the sum of both video paths.
+        // A stable propagation step can coexist with sparse radio losses.
+        // The floor still needs three consistent samples and is invalidated
+        // immediately by backlog, large gaps, late control or a growing path.
+        let mobile = two_hops && self.mobile;
+        let path_rtt = up.rtt_ms.saturating_add(down.rtt_ms);
+        let corroborated =
+            up.rtt_ms > 0 && down.rtt_ms > 0 && report.rtt_ms.abs_diff(path_rtt) <= 24;
         let floor = self.floor.sample(
             now,
             [up.queue_ms, down.queue_ms],
-            two_hops && loss == 0 && !busy && !late && report.rtt_ms > 0,
+            two_hops
+                && (loss == 0 || (mobile && loss <= 30 && corroborated))
+                && !busy
+                && !late
+                && report.rtt_ms > 0,
         );
         let queue = up
             .queue_ms
@@ -203,6 +226,14 @@ impl Controller {
         let transit = report
             .queue_ms
             .saturating_sub(floor[0].saturating_add(floor[1]));
+        let control_rise = report
+            .rtt_ms
+            .saturating_sub(base)
+            .saturating_sub(floor[0].saturating_add(floor[1]));
+        // A full-rate IDR can fill a deep access queue before a second
+        // feedback window arrives. Require all three independent signals.
+        let early =
+            mobile && self.budget >= 5000 && queue > 18 && control_rise > 22 && transit > 25;
         let delayed = if two_hops {
             busy || queue > 40 || transit > 44
         } else {
@@ -219,15 +250,21 @@ impl Controller {
         // exhaust a short access queue within one reporting interval.
         // CPU stalls can inflate the local video RTT and the frame sample at
         // once. For an immediate cut require loss or an independent control RTT rise.
-        let base = up
-            .rtt_ms
-            .saturating_sub(up.queue_ms)
-            .saturating_add(down.rtt_ms.saturating_sub(down.queue_ms));
         let pressure = two_hops
             && queue > 35
             && transit > 55
             && (loss > 0 || report.rtt_ms.saturating_sub(base) > 25);
-        let congested = self.delay_count >= 2 || overflow || pressure;
+        // One interval straddling a handover includes time with no service.
+        // Cut immediately, but don't extrapolate that interval's near-zero
+        // throughput to the next cell unless the burst persists.
+        let burst = loss >= 200;
+        let transient = mobile
+            && burst
+            && !late
+            && !busy
+            && self.last_burst.is_none_or(|t| now.saturating_sub(t) > 500);
+        self.last_burst = burst.then_some(now);
+        let congested = self.delay_count >= 2 || overflow || pressure || early;
         let mut reason = if floor == [0; 2] {
             "hold"
         } else {
@@ -237,12 +274,16 @@ impl Controller {
             self.stable = 0;
             if self.last_cut == 0 || now.saturating_sub(self.last_cut) >= 380 {
                 self.budget = (self.budget * 7 / 10).max(200);
-                reason = if overflow {
+                reason = if transient {
+                    "burst_backoff"
+                } else if overflow {
                     "overflow"
                 } else if late {
                     "control_rtt"
                 } else if busy {
                     "backlog"
+                } else if early && !pressure {
+                    "rising_queue"
                 } else if pressure {
                     "path_and_frame_delay"
                 } else {
@@ -251,7 +292,7 @@ impl Controller {
                 let rx = report.received_kbps;
                 // Only use throughput as a capacity bound with unsatisfied demand.
                 // A full queue or a simultaneous loss/delay spike justifies a faster cut.
-                if two_hops && (overflow || busy) && rx >= 100 && sent_kbps >= rx {
+                if two_hops && !transient && (overflow || busy) && rx >= 100 && sent_kbps >= rx {
                     let safe = rx.saturating_mul(95) / 100;
                     self.budget = self.budget.min(safe.max(500));
                 }
@@ -291,6 +332,79 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn consistent_dual_hop_delay_survives_sparse_losses_but_not_backlog() {
+        let up = Hop {
+            queue_ms: 72,
+            rtt_ms: 113,
+            loss_permille: 12,
+            ..Default::default()
+        };
+        let mut r = Feedback {
+            queue_ms: 75,
+            rtt_ms: 137,
+            received_kbps: 2400,
+            downlink: Hop {
+                rtt_ms: 21,
+                queue_ms: 12,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut c = Controller::new(6000);
+        for n in 1..=10 {
+            c.update(n * 200, r, up, 2500, true);
+        }
+        assert_eq!(c.budget, 4200);
+        r.downlink.backlog_bytes = 16000;
+        c.update(2200, r, up, 2500, true);
+        c.update(2400, r, up, 2500, true);
+        assert_eq!(c.budget, 2280);
+    }
+    #[test]
+    fn one_blackout_sample_is_not_a_capacity_measurement() {
+        let up = Hop {
+            queue_ms: 27,
+            rtt_ms: 69,
+            loss_permille: 524,
+            ..Default::default()
+        };
+        let r = Feedback {
+            received_kbps: 1132,
+            rtt_ms: 86,
+            queue_ms: 25,
+            ..Default::default()
+        };
+        let mut c = Controller::new(6000);
+        assert_eq!(c.update(200, r, up, 2001, true), "burst_backoff");
+        assert_eq!(c.budget, 4200);
+        c.update(400, r, up, 2001, true);
+        c.update(600, r, up, 2001, true);
+        assert_eq!(c.budget, 1075);
+        let mut old = Controller::new(6000).with_mobile(false);
+        old.update(200, r, up, 2001, true);
+        assert_eq!(old.budget, 1075);
+    }
+    #[test]
+    fn early_cut_requires_video_and_control_evidence_at_top_tier() {
+        let up = Hop {
+            queue_ms: 24,
+            rtt_ms: 65,
+            ..Default::default()
+        };
+        let r = Feedback {
+            queue_ms: 35,
+            rtt_ms: 86,
+            ..Default::default()
+        };
+        let mut c = Controller::new(6000);
+        c.update(200, Feedback { rtt_ms: 55, ..r }, up, 2500, true);
+        c.update(400, Feedback { queue_ms: 20, ..r }, up, 2500, true);
+        assert_eq!(c.budget, 6000);
+        assert_eq!(c.update(600, r, up, 2500, true), "rising_queue");
+        c.update(1000, r, up, 2500, true);
+        assert_eq!(c.budget, 4200);
+    }
     #[test]
     fn proactive_protection_spends_auxiliary_budget() {
         let p = plan(6000, 0);
