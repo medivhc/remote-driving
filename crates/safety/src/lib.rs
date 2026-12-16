@@ -18,6 +18,8 @@ pub struct Guard {
     pub accepted_camera: u8,
     pub stop_flags: u16,
     last_cmd: u64,
+    // Highest telemetry tick returned on this lease, and when it first arrived.
+    echo_progress: Option<(u64, u64)>,
     last_capture: Option<u64>,
     frames: [VecDeque<(u64, u64)>; 4],
     ticks: VecDeque<u64>,
@@ -32,6 +34,7 @@ impl Guard {
         self.mode = Mode::Armed;
         self.lease = Some(lease);
         self.last_cmd = now;
+        self.echo_progress = None;
         self.last_seq = 0;
         self.accepted_frame = 0;
         self.accepted_camera = 0;
@@ -76,6 +79,7 @@ impl Guard {
     pub fn reset(&mut self, speed: f32) {
         if speed <= 0.001 && matches!(self.mode, Mode::Emergency | Mode::Stopping) {
             self.mode = Mode::Monitor;
+            self.echo_progress = None;
             self.last_capture = None;
             self.last_seq = 0;
             self.accepted_frame = 0;
@@ -88,6 +92,26 @@ impl Guard {
     }
     pub fn command_age(&self, now: u64) -> u64 {
         now.saturating_sub(self.last_cmd)
+    }
+    pub fn progress_age(&self, now: u64) -> u64 {
+        now.saturating_sub(self.echo_progress.map_or(self.last_cmd, |(_, at)| at))
+    }
+    // A driver may send several commands per telemetry update. They are
+    // legitimate inputs, but must not keep a broken return path alive.
+    fn expired(&self, now: u64) -> u16 {
+        let mut reasons = 0;
+        if self.command_age(now) >= WATCHDOG_MS {
+            reasons |= stop::COMMAND;
+        }
+        if self.echo_progress.is_some_and(|(_, at)| at < self.last_cmd)
+            && self.progress_age(now) >= WATCHDOG_MS
+        {
+            reasons |= stop::TELEMETRY;
+        }
+        if self.last_capture.is_some() && self.age(now) >= FRAME_MAX_MS {
+            reasons |= stop::VIEW;
+        }
+        reasons
     }
     pub fn age(&self, now: u64) -> u64 {
         self.last_capture
@@ -103,14 +127,8 @@ impl Guard {
         {
             return false;
         }
-        let mut reasons = 0;
-        if self.command_age(now) >= WATCHDOG_MS {
-            reasons |= stop::COMMAND
-        }
-        // A fresh acknowledgement may not erase a missed deadline between ticks.
-        if self.last_capture.is_some() && self.age(now) >= FRAME_MAX_MS {
-            reasons |= stop::VIEW;
-        }
+        // A new acknowledgement may not erase a missed deadline between ticks.
+        let mut reasons = self.expired(now);
         if !c.input.enabled {
             reasons |= stop::RELEASE
         }
@@ -135,6 +153,12 @@ impl Guard {
             self.halt(stop::VIEW);
             return false;
         }
+        if self
+            .echo_progress
+            .is_none_or(|(stamp, _)| c.echo_ms > stamp)
+        {
+            self.echo_progress = Some((c.echo_ms, now));
+        }
         self.last_capture = Some(capture);
         self.last_cmd = now;
         self.last_seq = c.seq;
@@ -150,15 +174,9 @@ impl Guard {
     pub fn step(&mut self, now: u64, tier: u8, distance: f32, reverse: bool) -> Input {
         let age = self.age(now);
         if self.lease.is_some() {
-            let mut reasons = 0;
-            if self.command_age(now) >= WATCHDOG_MS {
-                reasons |= stop::COMMAND;
-            }
+            let mut reasons = self.expired(now);
             if tier < 2 {
                 reasons |= stop::TIER;
-            }
-            if self.last_capture.is_some() && age >= FRAME_MAX_MS {
-                reasons |= stop::VIEW;
             }
             if reasons != 0 {
                 self.halt(reasons);
@@ -322,6 +340,105 @@ mod tests {
         assert!(g.limit <= 5. / 3.6);
         g.step(400, 4, 100., false);
         assert_eq!(g.mode, Mode::Stopping)
+    }
+    #[test]
+    fn repeated_echo_cannot_extend_telemetry_watchdog() {
+        // upcut-202: a 3948 ms telemetry stamp was still echoed at 4135 ms.
+        let mut g = Guard::default();
+        assert!(g.grant(10, 3900));
+        g.seen_tick(3948);
+        g.frame(0, 102, 3890);
+        g.frame(0, 104, 3957);
+        let c = Command {
+            lease: 10,
+            seq: 1,
+            echo_ms: 3948,
+            frame: 102,
+            camera: 0,
+            input: Input {
+                enabled: true,
+                throttle: 800,
+                ..Default::default()
+            },
+        };
+        assert!(g.command(c, 4013, 0., false));
+        assert!(g.command(
+            Command {
+                seq: 2,
+                frame: 104,
+                ..c
+            },
+            4135,
+            0.,
+            false
+        ));
+        assert!(g.step(4262, 4, 100., false).enabled);
+        assert_eq!(g.step(4263, 4, 100., false).brake, 1000);
+        assert_eq!(g.command_age(4263), 128);
+        assert_eq!(g.age(4263), 306);
+        assert_eq!(g.stop_flags, stop::TELEMETRY);
+        assert!(g.lease.is_none());
+    }
+    #[test]
+    fn late_echo_cannot_rearm_between_steps() {
+        let (mut g, c) = driving();
+        assert!(g.command(Command { seq: 2, ..c }, 245, 0., false));
+        g.seen_tick(330);
+        assert!(!g.command(
+            Command {
+                seq: 3,
+                echo_ms: 330,
+                ..c
+            },
+            350,
+            0.,
+            false
+        ));
+        assert_eq!(g.stop_flags, stop::TELEMETRY);
+        assert_eq!(g.accepted_sequence(), 2);
+        g.reset(0.);
+        assert!(g.grant(11, 500));
+        assert_eq!(g.progress_age(501), 1);
+    }
+    #[test]
+    fn only_newer_accepted_echo_marks_progress() {
+        let (mut g, c) = driving();
+        g.seen_tick(175);
+        assert!(g.command(
+            Command {
+                seq: 2,
+                echo_ms: 175,
+                ..c
+            },
+            195,
+            0.,
+            false
+        ));
+        assert!(g.command(Command { seq: 3, ..c }, 200, 0., false));
+        assert!(g.command(
+            Command {
+                seq: 4,
+                echo_ms: 175,
+                ..c
+            },
+            205,
+            0.,
+            false
+        ));
+        g.seen_tick(230);
+        assert!(!g.command(
+            Command {
+                seq: 5,
+                frame: 88,
+                echo_ms: 230,
+                ..c
+            },
+            245,
+            0.,
+            false
+        ));
+        assert_eq!(g.progress_age(250), 55);
+        assert!(g.step(350, 4, 100., false).enabled);
     }
     #[test]
     fn watchdog_stops_on_deadline_and_never_reengages() {

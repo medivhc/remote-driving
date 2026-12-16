@@ -112,6 +112,12 @@ def span(frames, car, net, left, right):
     return row, delays
 
 
+def unsafe_sample(r):
+    # Older traces predate the distinct-echo watchdog.
+    return r["mode"] in DRIVE and (r["command_ms"] >= 250 or r["view_ms"] >= 350
+                                   or r["tier"] < 2 or r.get("progress_ms", 0) >= 250)
+
+
 def evaluate(meta, row):
     if meta.get("replay"):
         if meta["grants"] or row["moving_at_start"] or row["final_mode"] != "Monitor":
@@ -198,8 +204,7 @@ def analyze(path):
                new_epoch=int(bool(first and pre_epochs and first["epoch"] not in pre_epochs)),
                final_mode=active[-1]["mode"], grants=meta["grants"],
                reengaged=int(any(r["lease"] or r["mode"] in DRIVE for r in stop_trace)),
-               unsafe_ticks=sum(r["mode"] in DRIVE and (
-                   r["command_ms"] >= 250 or r["view_ms"] >= 350 or r["tier"] < 2) for r in active),
+               unsafe_ticks=sum(map(unsafe_sample, active)),
                max_tick_ms=max(y["ms"]-x["ms"] for x, y in zip(car, car[1:])),
                max_late_ms=max(r["late_us"] for r in net+other)/1000)
     row["issues"] = evaluate(meta, row)

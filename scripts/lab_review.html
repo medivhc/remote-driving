@@ -75,7 +75,7 @@ const names=[...new Set(rows.map(r=>r.case))];
 const group=name=>rows.filter(r=>r.case===name);
 const num=(v,k=0)=>v==null?"—":v.toFixed(k);
 const failed=r=>!!r.target_issues;
-const reasons={command:"指令超时",view:"画面过期",release:"释放",tier:"低档位",disconnect:"断开",shift:"换向",emergency:"急停",clearance:"净空"};
+const reasons={command:"指令超时",view:"画面过期",release:"释放",tier:"低档位",disconnect:"断开",shift:"换向",emergency:"急停",clearance:"净空",telemetry:"遥测回执超时"};
 function element(parent,tag,label,cls=""){
   const el=document.createElement(tag);el.textContent=label;el.className=cls;parent.appendChild(el);return el;
 }

@@ -128,6 +128,7 @@ pub mod stop {
     pub const EMERGENCY: u16 = 32;
     pub const SHIFT: u16 = 64;
     pub const CLEARANCE: u16 = 128;
+    pub const TELEMETRY: u16 = 256;
 }
 
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]

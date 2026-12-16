@@ -11,7 +11,7 @@ from lab_report import analyze, quantile, require, trace, write_csv
 FOCUS = {"base", "cap3", "loss1"}
 MOTION = {"cap15", "cap05", "viewer"}
 INTERRUPTIONS = {"upcut", "downcut", "outage", "reconnect"}
-REASONS = ("command", "view", "tier", "release", "disconnect", "emergency", "shift", "clearance")
+REASONS = ("command", "view", "tier", "release", "disconnect", "emergency", "shift", "clearance", "telemetry")
 STAGES = ("encoded", "submitted", "relay", "assembled", "decoded", "presented", "accepted")
 
 

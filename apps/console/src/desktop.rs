@@ -131,6 +131,8 @@ fn receipt(h: &Hud) -> (String, Rgb) {
             "急停"
         } else if t.stop_flags & stop::COMMAND != 0 {
             "指令超时"
+        } else if t.stop_flags & stop::TELEMETRY != 0 {
+            "遥测回执超时"
         } else if t.stop_flags & stop::VIEW != 0 {
             "画面过期"
         } else if t.stop_flags & stop::TIER != 0 {

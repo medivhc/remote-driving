@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from lab import ROOT, proxy_config, schedule, select
-from lab_report import evaluate, fmt, gaps, network, quantile
+from lab_report import evaluate, fmt, gaps, network, quantile, unsafe_sample
 from lab_audit import parity_bytes, targets, pipeline, review
 
 
@@ -65,6 +65,13 @@ class Statistics(unittest.TestCase):
             path.write_text(text.replace("up,8,4", "up,8,5"))
             with self.assertRaises(ValueError):
                 network(path)
+
+    def test_progress_deadline_and_legacy_samples(self):
+        row = dict(mode="Limited", command_ms=127, view_ms=305, tier=4)
+        self.assertFalse(unsafe_sample(row))
+        self.assertFalse(unsafe_sample(dict(row, progress_ms=249)))
+        self.assertTrue(unsafe_sample(dict(row, progress_ms=250)))
+        self.assertFalse(unsafe_sample(dict(row, progress_ms=250, mode="Stopping")))
 
     def test_stop_and_reconnect(self):
         meta = dict(case=dict(check="reconnect"), grants=1)
