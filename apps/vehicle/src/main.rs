@@ -114,6 +114,7 @@ fn video(state: Shared) -> Result<()> {
     let mut epoch = 0;
     let mut pacer = Pacer::default();
     let paced = transport::enabled("RD_PACING");
+    let protect_idr = transport::enabled("RD_IDR_FEC");
     let interleave = transport::enabled("RD_INTERLEAVE");
     let shed = transport::enabled("RD_AUX_SHED");
     loop {
@@ -241,7 +242,7 @@ fn video(state: Shared) -> Result<()> {
                 camera: i as u8,
                 key,
                 parity: if i == main {
-                    protection.parity(plan.parity, key)
+                    protection.frame_parity(&plan, key, protect_idr)
                 } else {
                     0
                 },

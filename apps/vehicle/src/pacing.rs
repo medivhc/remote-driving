@@ -175,6 +175,34 @@ mod tests {
         }
     }
     #[test]
+    fn recover_two_losses_in_the_same_group_before_feedback() {
+        // Reproduce loss1-808, frame 124. Its serials started at 954.
+        let data: Vec<u8> = (0..33180).map(|i| (i % 251) as u8).collect();
+        let mode = Protection::Reference;
+        let plan = mode.allocate(network::plan(6000, 0));
+        let recover = |protect| {
+            let h = Header {
+                frame: 124,
+                key: true,
+                parity: mode.frame_parity(&plan, true, protect),
+                ..Default::default()
+            };
+            let p = Pending::new(h, media::split(h, &data, &mut 0).unwrap(), true);
+            let mut q = media::Reorder::default();
+            for (idx, b) in p.packets.iter().enumerate() {
+                let head = Header::read(b).unwrap();
+                if matches!(idx + 954, 968 | 976) {
+                    assert_eq!(head.group, 2);
+                } else {
+                    q.push(head, b, 0);
+                }
+            }
+            q.next(60, 25).map(|a| a.1)
+        };
+        assert!(recover(false).is_none());
+        assert_eq!(recover(true), Some(data));
+    }
+    #[test]
     fn space_short_single_groups_only_when_enabled() {
         let h = Header {
             frame: 1,

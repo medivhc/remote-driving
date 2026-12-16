@@ -168,7 +168,7 @@ def environment():
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         return r.stdout.strip() if r.returncode == 0 else None
     git = (ROOT/".git").exists() and shutil.which("git")
-    switches = ("RD_PACING", "RD_AUX_SHED", "RD_FEC", "RD_FAST_KEY", "RD_HOP_CC", "RD_CLOUD_SHAPE", "RD_INTERLEAVE", "RD_OBSERVER_PREVIEW")
+    switches = ("RD_PACING", "RD_AUX_SHED", "RD_FEC", "RD_FAST_KEY", "RD_HOP_CC", "RD_CLOUD_SHAPE", "RD_INTERLEAVE", "RD_IDR_FEC", "RD_OBSERVER_PREVIEW")
     return dict(started=now(), tuning={k: os.environ[k] for k in switches if k in os.environ}, system=platform.freedesktop_os_release().get("PRETTY_NAME"),
                 arch=platform.machine(), python=platform.python_version(), cpu_max=read("cpu.max"),
                 memory_max=read("memory.max"), build="release", sdl="dummy",

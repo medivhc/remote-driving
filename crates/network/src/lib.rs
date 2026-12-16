@@ -38,6 +38,15 @@ impl Protection {
             self == Self::Reference || self == Self::Key && key,
         ))
     }
+    /// Protect the first IDR of a loss episode, before the first report arrives.
+    /// The existing byte pacer still charges every extra shard.
+    pub fn frame_parity(self, plan: &Plan, key: bool, protect_idr: bool) -> u8 {
+        if protect_idr && self == Self::Reference && plan.tier == 4 && key {
+            2
+        } else {
+            self.parity(plan.parity, key)
+        }
+    }
     pub fn allocate(self, mut plan: Plan) -> Plan {
         // Reserve one full-group parity share up front, before the first loss.
         // Do not toggle auxiliary encoders on each noisy report.
@@ -293,6 +302,17 @@ mod tests {
         assert_eq!(Protection::Key.parity(0, true), 1);
         assert_eq!(Protection::Reference.parity(2, true), 2);
         assert_eq!(Protection::Reference.allocate(plan(500, 0)).aux.fps, 0);
+    }
+    #[test]
+    fn extra_idr_redundancy_requires_a_full_budget_and_reference_mode() {
+        let high = plan(6000, 0);
+        let low = plan(3000, 0);
+        assert_eq!(Protection::Reference.frame_parity(&high, true, true), 2);
+        assert_eq!(Protection::Reference.frame_parity(&high, false, true), 1);
+        assert_eq!(Protection::Reference.frame_parity(&high, true, false), 1);
+        assert_eq!(Protection::Reference.frame_parity(&low, true, true), 1);
+        assert_eq!(Protection::Key.frame_parity(&high, true, true), 1);
+        assert_eq!(Protection::Adaptive.frame_parity(&high, true, true), 0);
     }
     #[test]
     fn budgets_and_parity() {
