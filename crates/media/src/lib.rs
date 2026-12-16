@@ -232,14 +232,17 @@ impl Reorder {
             let (&id, f) = self.pending.first_key_value()?;
             let age = now.saturating_sub(f.first);
             let gap = id != self.last + 1 && !f.header.key;
-            // IDRs can take longer to serialize than the reorder window. Only start the gap timer when progress stops.
+            // With no newer frame, a short scheduling pause can look like
+            // missing shards. Keep an in-order partial frame for up to 50 ms
+            // of silence. A newer frame restores the normal gap timeout.
             let quiet = now.saturating_sub(f.latest);
-            let wait = if f.header.key {
+            let wait = wait_ms.clamp(20, 50);
+            let silence = if f.header.key || (!gap && self.pending.len() == 1) {
                 50
             } else {
-                wait_ms.clamp(20, 50)
+                wait
             };
-            if age < 150 && ((!f.complete() && quiet < wait) || (gap && age < wait)) {
+            if age < 150 && ((!f.complete() && quiet < silence) || (gap && age < wait)) {
                 return None;
             }
             let (_, f) = self.pending.pop_first()?;
@@ -358,6 +361,60 @@ mod tests {
         assert!(q.next(20, 30).is_none());
         assert_eq!(q.next(54, 30).unwrap().0.frame, 3);
         assert_eq!(q.skipped, 2);
+    }
+    #[test]
+    fn partial_delta_survives_a_short_pause_without_a_successor() {
+        // cap3-808, frame 234. The last three of six shards arrived
+        // together 37 ms after the third shard. No packet was lost.
+        let data = vec![8; 4586];
+        let h = Header {
+            frame: 1,
+            parity: 1,
+            ..Default::default()
+        };
+        let pieces = split(h, &data, &mut 0).unwrap();
+        let mut q = Reorder::default();
+        for p in &pieces[..3] {
+            q.push(Header::read(p).unwrap(), p, 0);
+        }
+        assert!(q.next(36, 29).is_none());
+        assert!(!q.need_key);
+        for p in &pieces[3..] {
+            q.push(Header::read(p).unwrap(), p, 37);
+        }
+        assert_eq!(q.next(37, 29).unwrap().1, data);
+        assert_eq!(q.skipped, 0);
+    }
+
+    #[test]
+    fn a_late_delta_cannot_hold_a_successor_or_wait_forever() {
+        for next in [false, true] {
+            let mut q = Reorder::default();
+            let h = Header {
+                frame: 1,
+                ..Default::default()
+            };
+            let p = split(h, &[0; 1500], &mut 0).unwrap();
+            q.push(Header::read(&p[0]).unwrap(), &p[0], 0);
+            if next {
+                let b = split(
+                    Header {
+                        frame: 2,
+                        key: true,
+                        ..h
+                    },
+                    &[1; 10],
+                    &mut 0,
+                )
+                .unwrap();
+                q.push(Header::read(&b[0]).unwrap(), &b[0], 25);
+                assert_eq!(q.next(29, 29).unwrap().0.frame, 2);
+            } else {
+                assert!(q.next(50, 29).is_none());
+                assert!(q.need_key);
+            }
+            assert_eq!(q.skipped, 1);
+        }
     }
     #[test]
     fn keyframe_can_span_multiple_reorder_windows() {
