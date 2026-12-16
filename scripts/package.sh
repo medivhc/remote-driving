@@ -11,7 +11,7 @@ linux="$stage/remote-driving-linux-x64"
 win="$stage/remote-driving-windows-x64"
 mkdir -p "$linux"/{bin,configs,scripts}
 cp target/release/{cloud,console,netem,vehicle} "$linux/bin/"
-cp scripts/{demo.sh,certs.sh,check.py,radio.py,lab.py,lab_report.py,lab_audit.py,lab_calibrate.py,lab.html,lab_review.html,test_lab.py} "$linux/scripts/"
+cp scripts/{demo.sh,certs.sh,check.py,radio.py,compare_mobile.py,lab.py,lab_report.py,lab_audit.py,lab_calibrate.py,lab.html,lab_review.html,test_lab.py} "$linux/scripts/"
 git archive HEAD configs | tar -x -C "$linux"
 python3 scripts/notices.py > "$stage/THIRD-PARTY.txt"
 add_docs() {

@@ -1,4 +1,5 @@
 """Run with python3 -B scripts/test_lab.py. No networking or media build needed."""
+from compare_mobile import paired
 import radio
 import tempfile
 import tomllib
@@ -54,6 +55,15 @@ class Mobility(unittest.TestCase):
             out = tomllib.loads(proxy_config(route, "a", "b", 5, 99999))
             self.assertEqual(out["origin_us"], 99999)
             self.assertEqual(out["stages"], route)
+
+    def test_pairing_checks_the_other_hop_and_seed(self):
+        meta = dict(case={}, seed=77, link="vehicle", warm_ms=2000, post_ms=2000,
+                    routes={"vehicle": [], "console": []}, stages=[], events=True)
+        paired(meta,meta)
+        with self.assertRaises(ValueError):
+            paired(meta,dict(meta, seed=78))
+        with self.assertRaises(ValueError):
+            paired(meta,dict(meta,routes={"vehicle": [], "console": [{"at_ms": 0}]}))
 
     def test_adjacent_fade_and_determinism(self):
         case = select(self.matrix, ["trees"], [1])[0][0]
