@@ -2,7 +2,19 @@
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>移动网络实测 · 三端视频</title>
 <style>
-*{box-sizing:border-box}body{margin:0;font:15px/1.6 system-ui,"Noto Sans CJK SC",sans-serif;color:#122f3e;background:#f0f4f5;font-variant-numeric:tabular-nums}main,header>div{max-width:1136px;margin:auto;padding:24px}header{background:#102e3f;color:white}header small{color:#76e3c9;letter-spacing:.18em}h1,h2,p{margin:0}h1{font-size:28px;margin:5px 0}header p{color:#cadde5}section{padding:20px 24px;background:white;border:1px solid #d3dfe3;border-radius:12px;margin-bottom:20px}.row{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}h2{font-size:19px}select,button{background:white;color:inherit;font:inherit;cursor:pointer;border:1px solid #9eb3bf;padding:5px 10px;border-radius:6px;max-width:100%}button{border:none;background:none;padding:0;color:#006f65;font-weight:600;text-align:left}select:focus,button:focus-visible{outline:3px solid #00a08e}small,.note,.legend{color:#536d7c;font-size:13px}.note{margin:6px 0}.legend{display:flex;gap:18px}.legend span:before{display:inline-block;content:"";width:20px;height:3px;vertical-align:middle;margin-right:5px;background:var(--color)}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap;margin:10px 0}th,td{text-align:right;border-bottom:1px solid #e1e9ee;padding:8px 10px}th{background:#eaf0f3;font-weight:500;color:#446273}th:first-child,td:first-child{text-align:left}tr.active{background:#e1f6ee}td:first-child{font-weight:600}.after{color:#007663}.before{color:#9b4708}svg{width:100%;min-width:650px;display:block}svg text{font:13px system-ui,sans-serif;fill:#466474}.focus{margin:10px 0 0;padding:9px 12px;background:#f0f5f8;font-size:14px}.warn{color:#a24017}input{width:100%;accent-color:#007663}footer{color:#536d7c;font-size:13px}@media(max-width:680px){main,header>div{padding:14px}section{padding:13px}h1{font-size:22px}td,th{padding:7px;font-size:13px}select{font-size:14px}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.6 system-ui,"Noto Sans CJK SC",sans-serif;color:#122f3e;background:#f0f4f5;font-variant-numeric:tabular-nums}main,header>div{max-width:1136px;margin:auto;padding:24px}header{background:#102e3f;color:white}header small{color:#76e3c9;letter-spacing:.18em}h1,h2,p{margin:0}h1{font-size:28px;margin:5px 0}header p{color:#cadde5}section{padding:20px 24px;background:white;border:1px solid #d3dfe3;border-radius:12px;margin-bottom:20px}.row{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}h2{font-size:19px}select,button{background:white;color:inherit;font:inherit;cursor:pointer;border:1px solid #9eb3bf;padding:5px 10px;border-radius:6px;max-width:100%}button{border:none;background:none;padding:0;color:#006f65;font-weight:600;text-align:left}select:focus,button:focus-visible{outline:3px solid #00a08e}small,.note,.legend{color:#536d7c;font-size:13px}.note{margin:6px 0}.legend{display:flex;gap:18px}.legend span:before{display:inline-block;content:"";width:20px;height:3px;vertical-align:middle;margin-right:5px;background:var(--color)}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap;margin:10px 0}th,td{text-align:right;border-bottom:1px solid #e1e9ee;padding:8px 10px}th{background:#eaf0f3;font-weight:500;color:#446273}th:first-child,td:first-child{text-align:left}tr.active{background:#e1f6ee}td:first-child{font-weight:600}.after{color:#007663}.before{color:#9b4708}svg{width:100%;display:block}svg text{font:13px system-ui,sans-serif;fill:#466474}.focus{margin:10px 0 0;padding:9px 12px;background:#f0f5f8;font-size:14px}.warn{color:#a24017}input{width:100%;accent-color:#007663}footer{color:#536d7c;font-size:13px}@media(max-width:680px){main,header>div{padding:14px}section{padding:13px}h1{font-size:22px}td,th{padding:7px;font-size:13px}select{font-size:14px}}
+input{display:block;margin:6px 0;cursor:ew-resize}
+@media(max-width:720px){
+  svg text{font-size:16px}
+  table,tbody{display:block}
+  thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  tr{display:grid;grid-template-columns:1fr 1fr;border:1px solid #d3dfe3;border-radius:8px;margin-bottom:9px;overflow:hidden}
+  td{display:block;text-align:left;white-space:normal;font-size:14px;padding:5px 8px;border:0;line-height:1.4}
+  td:first-child{grid-column:1/-1;border-bottom:1px solid #d3dfe3}
+  td:not(:first-child)::before{display:block;content:attr(data-label);font-size:12px;color:#536d7c}
+  #detail td:last-child{grid-column:1/-1;background:#f2f6f8}
+  #detail td:last-child::before{display:inline;margin-right:10px}
+}
 </style>
 <header><div><small>远程驾驶　 /　 双跳链路测试</small>
 <h1>移动网络下的画面与控制</h1><p id="summary"></p></div></header>
@@ -30,7 +42,13 @@ const {cases,plots}=JSON.parse(el("data").textContent);
 const group=id=>plots.filter(p=>p.row.case===id);
 const fmt=(v,n=1)=>v==null?'—':v.toFixed(n);
 const ms=v=>v==null?'—':fmt(v)+' ms';
-const put=(tr,v)=>{const td=tr.insertCell();td.textContent=v;return td};
+const put=(tr,v)=>{
+ const td=tr.insertCell();
+ td.dataset.label=tr.closest("table").tHead.rows[0].cells[td.cellIndex].textContent;
+ td.textContent=v;
+ return td;
+};
+const compact=matchMedia("(max-width:720px)");
 const count=prefix=>cases.reduce((s,c)=>s+c[prefix+"_misses"],0);
 el("summary").textContent=cases.length+" 个场景　·　"+plots.length+" 组配对　·　未达标轮次 "+count("before")+" → "+count("after");
 for(const c of cases){
@@ -52,7 +70,7 @@ function choose(id){
  for(const tr of el("all").rows)tr.classList.toggle("active",id===tr.dataset.key);
  draw()
 }
-function draw(){
+function draw(keepCursor=false){
  const p=group(el("scenario").value).find(p=>String(p.row.seed)===el("seed").value),r=p.row;
  el("goal").textContent=({continuous:"连续驾驶或限速驾驶，至少 18 FPS，停帧不超过 1%。",brake:"断网后 300 ms 内开始制动，恢复后 2 秒内出图。",observe:"压力观察。单独记录制动和连续性，允许进入停车监看。",baseline:"基线要求 720p、28 FPS、P95 不超过 180 ms，各辅路至少 7.5 FPS。"}[r.goal]);
  el("detail").replaceChildren();
@@ -63,13 +81,15 @@ function draw(){
   const issues=v("target_issues");const td=put(tr,issues?"未达标":"通过");
   if(issues){td.className="warn";td.title=issues}
  }
- const x=t=>145+860*t/p.duration;
+ const w=compact.matches?460:1030, left=compact.matches?109:145, span=w-left-25;
+ el("chart").setAttribute("viewBox","0 0 "+w+" 338");
+ const x=t=>left+span*t/p.duration;
  let svg="";
  const rates=p.capacities,rateMax=Math.max(...rates.flatMap(q=>q.slice(1)),1000);
  const values=(k,i)=>p[k].map((s,j)=>[j*100,s[i]]);
  for(const [i,label,max] of [[0,"剩余容量",rateMax],[1,"视频预算",6000],[2,"画面年龄",350]]){
    const y=i*103+92;
-   svg+='<rect x="145" y="'+(y-78)+'" width="860" height="78" fill="#f2f6f8"/><text x="0" y="'+(y-44)+'">'+label+'</text><text x="0" y="'+(y-20)+'">0 – '+(i===2?"350 ms":fmt(max/1000)+" Mbps")+'</text>';
+   svg+='<rect x="'+left+'" y="'+(y-78)+'" width="'+span+'" height="78" fill="#f2f6f8"/><text x="0" y="'+(y-44)+'">'+label+'</text><text x="0" y="'+(y-20)+'">0 – '+(i===2?"350 ms":fmt(max/1000)+" Mbps")+'</text>';
    for(const [data,color] of i===0?[[rates.map(s=>[s[0],s[1]]),"#2b6caf"],[rates.map(s=>[s[0],s[2]]),"#9460b3"]]:[[values("before",i-1),"#c16925"],[values("after",i-1),"#008571"]]){
      let d="",gap=true;
      data.forEach(([t,v],j)=>{
@@ -79,17 +99,22 @@ function draw(){
      svg+='<path d="'+d+'" fill="none" stroke="'+color+'" stroke-width="2.4" stroke-linejoin="round"/>'
    }
  }
- for(let i=0;i<=5;i++)svg+='<text x="'+x(i*p.duration/5)+'" y="327" text-anchor="middle">'+fmt(i*p.duration/5000,2)+' s</text>';
+ const ticks=compact.matches?3:5;
+ for(let i=0;i<=ticks;i++)svg+='<text x="'+x(i*p.duration/ticks)+'" y="327" text-anchor="middle">'+fmt(i*p.duration/(ticks*1000),2)+' s</text>';
  el("chart").innerHTML=svg+'<path id="marker" stroke="#1b3b52" stroke-width="1.3" stroke-dasharray="4 3"/>';
- const slider=el("cursor");slider.max=p.before.length-1;slider.value=Math.floor(p.before.length/3);
+ const slider=el("cursor");slider.max=p.before.length-1;
+ if(!keepCursor)slider.value=Math.floor(p.before.length/3);
+ slider.style.marginLeft="calc("+100*left/w+"% - 8px)";
+ slider.style.width="calc("+100*span/w*(slider.max*100/p.duration)+"% + 16px)";
  slider.oninput=()=>{
   const j=+slider.value,t=100*j,a=p.before[j],b=p.after[j],s=rates.filter(s=>s[0]<=t).at(-1);
   el("marker").setAttribute("d","M"+x(t)+" 10 V305");
-  el("focus").textContent=fmt(t/1000)+" s　两跳容量 "+fmt(s[1]/1000,2)+" / "+fmt(s[2]/1000,2)+" Mbps　 预算 "+a[0]+" → "+b[0]+" kbps　 画面年龄 "+ms(a[1])+" → "+ms(b[1])
+  el("focus").textContent=fmt(t/1000)+" s　两跳容量 "+fmt(s[1]/1000,2)+" / "+fmt(s[2]/1000,2)+" Mbps　 预算 "+(a[0]??"—")+" → "+(b[0]??"—")+" kbps　 画面年龄 "+ms(a[1])+" → "+ms(b[1])
  };
  slider.oninput();
 }
 el("scenario").onchange=e=>choose(e.target.value);
-el("seed").onchange=draw;
+el("seed").onchange=()=>draw();
+compact.addEventListener("change",()=>draw(true));
 choose(cases[0].case);
 </script></html>
