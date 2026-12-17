@@ -367,7 +367,16 @@ impl Controller {
             // A second delayed report enters the congestion branch above.
             reason = "refresh_wait";
         } else {
-            self.deferred_at = None;
+            // The first sample after the route changes may still carry
+            // the previous RTT. Reset the clean count, not the bounded
+            // deferral window, unless actual congestion was observed.
+            if let Some(t) = self.deferred_at {
+                if now.saturating_sub(t) <= 10_000 {
+                    reason = "refresh_restart";
+                } else {
+                    self.deferred_at = None;
+                }
+            }
             self.stable = 0;
         }
         reason
@@ -423,6 +432,24 @@ mod tests {
             c.update(i * 200, r, Hop::default(), 1050, true);
         }
         assert_eq!(c.deferred_at, Some(2000));
+        // One transitional sample has the old video RTT. It must reset
+        // progress but leave room for ten clean post-change reports.
+        r.rtt_ms = 100;
+        r.queue_ms = 68;
+        assert_eq!(
+            c.update(
+                2100,
+                r,
+                Hop {
+                    rtt_ms: 80,
+                    queue_ms: 30,
+                    ..Default::default()
+                },
+                1050,
+                true
+            ),
+            "refresh_restart"
+        );
         r.rtt_ms = 58;
         let up = Hop {
             rtt_ms: 58,
@@ -468,7 +495,8 @@ mod tests {
                 1050,
                 true,
             );
-            assert_eq!((c.stable, c.deferred_at), (0, None));
+            assert_eq!(c.stable, 0);
+            assert_eq!(c.deferred_at, deferred_at.filter(|t| 12000 - t <= 10_000));
         }
     }
     #[test]

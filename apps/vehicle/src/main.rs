@@ -371,7 +371,7 @@ async fn session(mut link: Link, state: &Shared, bandwidth: u32) -> Result<()> {
                         let changed=plan.tier!=s.plan.tier||plan.parity!=s.plan.parity||plan.budget!=s.plan.budget;
                         s.plan=plan;s.keys|=r.missing&15;
                         drop(s);
-                        if changed || matches!(reason, "refresh_headroom" | "refresh_wait") {
+                        if changed || reason.starts_with("refresh_") {
                             info!(now,tier=plan.tier,budget=plan.budget,parity=plan.parity,loss=ctrl.loss,rtt_ms=ctrl.rtt,reason,tx_kbps=tx,rx_kbps=r.received_kbps,delay_ms=r.queue_ms,serial_loss=r.loss_permille,?up,down=?r.downlink,"adapt");
                         }
                     }
