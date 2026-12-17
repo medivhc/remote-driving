@@ -8,7 +8,9 @@ Linux 车端渲染可驾驶的封闭场地，将四路 H.264 视频经 QUIC 云�
 
 ![三端联调时的 SDL 控制台](docs/console.png)
 
-[最新回归报告](docs/lab/v2/README.md) · [回归报告 PDF](docs/lab/v2/report.pdf) · [离线交互报告](docs/lab/v2/review.html) · [三端设计与协议](docs/design.md) · [模拟器设计](docs/lab/design.md)
+[移动网络评测](docs/lab/mobility/README.md) · [移动网络 PDF](docs/lab/mobility/report.pdf) · [双跳轨迹对照（离线 HTML）](docs/lab/mobility/index.html) · [实验方案](docs/lab/mobility/plan.md)
+
+[v2 回归报告](docs/lab/v2/README.md) · [回归报告 PDF](docs/lab/v2/report.pdf) · [离线交互报告](docs/lab/v2/review.html) · [三端设计与协议](docs/design.md) · [模拟器设计](docs/lab/design.md)
 
 ## 在 Linux 上运行
 
@@ -82,11 +84,17 @@ python3 scripts/lab.py base downcut --seed 101
 
 # 一次跑完 18 个场景和 3 个种子，生成离线报告与原始测量包
 python3 scripts/lab.py --events --archive
+
+# 同步改变车云、云控两跳，测试覆盖波动、瓶颈迁移、短切换和隧道断网
+python3 scripts/lab.py --matrix configs/mobility.toml --events --archive --out logs/mobile
+python3 scripts/lab_audit.py logs/mobile --out logs/mobile-audit
 ~~~
 
 每批次写入单独的 logs/lab-* 目录。在其 report 子目录打开 index.html 逐轮查看曲线。发生指标未达标时仍会写出报告并返回非零退出码。使用 `--events` 可记录三端逐帧事件。使用 `--replay` 可在禁止接管的条件下回放固定运动轨迹。[新门槛和复算说明](docs/lab/design.md#v2-验收)包含独立的连续驾驶与恢复检查。
 
-[75 轮验收表](docs/lab/v2/assessment.csv) · [原始测量与复算](docs/lab/v2/raw/README.md) · [默认矩阵](configs/lab.toml) · [自定义场景与统计口径](docs/lab/design.md)
+移动策略默认开启。可在三端同时设置 `RD_MOBILE_CC=0` 做对照。见[采集轨迹格式、实验口径与复算](docs/lab/mobility/README.md)。
+
+[v2 的 75 轮验收表](docs/lab/v2/assessment.csv) · [原始测量与复算](docs/lab/v2/raw/README.md) · [默认矩阵](configs/lab.toml) · [自定义场景与统计口径](docs/lab/design.md)
 
 [改进方案](docs/lab/improvement-plan.md) · [首版弱网评测](docs/lab/README.md) · [早期联调报告](docs/report.md)
 
