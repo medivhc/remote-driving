@@ -1,5 +1,6 @@
 mod lab;
 mod pacing;
+mod recovery;
 use anyhow::{Result, bail};
 use media::{CameraSource, H264, VideoEncoder};
 use network::{Controller, Plan, Profile, Protection};
@@ -23,6 +24,7 @@ struct State {
     protection: Protection,
     guard: Guard,
     plan: Plan,
+    recovery: recovery::Recovery,
     epoch: u64,
     video: Option<Connection>,
     keys: u8,
@@ -32,6 +34,9 @@ struct State {
     frames: u64,
 }
 impl State {
+    fn active_plan(&self, now: u64) -> Plan {
+        self.recovery.plan(now, self.plan)
+    }
     fn now(&self) -> u64 {
         self.origin.elapsed().as_millis() as u64
     }
@@ -48,7 +53,8 @@ fn physics(state: Shared, mut trace: Option<std::sync::mpsc::SyncSender<lab::Sam
         {
             let mut s = state.lock().unwrap();
             let locked = Instant::now();
-            let (now, tier, car) = (s.now(), s.plan.tier, s.car);
+            let now = s.now();
+            let (tier, car) = (s.active_plan(now).tier, s.car);
             let input = s.guard.step(now, tier, car.clearance(), car.reverse);
             let limit = s.guard.limit;
             s.car.advance(input, limit, dt);
@@ -108,6 +114,7 @@ fn video(state: Shared) -> Result<()> {
         (s.replay, s.protection)
     };
     let fast_key = transport::enabled("RD_FAST_KEY");
+    let mobile = transport::enabled("RD_MOBILE_CC");
     let mut tracks: [Track; 4] = Default::default();
     let mut last_refresh = 0;
     let mut serial = 0;
@@ -119,15 +126,23 @@ fn video(state: Shared) -> Result<()> {
     let interleave = transport::enabled("RD_INTERLEAVE");
     let shed = transport::enabled("RD_AUX_SHED");
     loop {
-        let (current, conn, plan, car, origin, keys) = {
+        let (current, conn, plan, car, origin, keys, refresh) = {
             let mut s = state.lock().unwrap();
+            let now = s.now();
+            let progress = s.guard.progress_age(now);
+            let age = s.guard.age(now);
+            let refresh = mobile
+                && matches!(s.guard.mode, Mode::Driving | Mode::Limited)
+                && s.plan.tier >= 2
+                && s.recovery.start(now, progress, age);
             (
                 s.epoch,
                 s.video.clone(),
-                s.plan,
+                s.active_plan(now),
                 s.car,
                 s.origin,
                 std::mem::take(&mut s.keys),
+                refresh,
             )
         };
         let Some(conn) = conn else {
@@ -142,6 +157,12 @@ fn video(state: Shared) -> Result<()> {
             pacer.reset();
         }
         let main = usize::from(car.reverse);
+        if refresh {
+            // Finish a pending frame normally, then force the next capture.
+            tracks[main].next_us = 0;
+            tracks[main].broken = true;
+            info!(camera = main, "compact recovery requested");
+        }
         let kbps = plan.budget.saturating_sub(100).max(100);
         let mut lane = VideoLane {
             state: &state,
@@ -366,7 +387,7 @@ async fn session(mut link: Link, state: &Shared, bandwidth: u32) -> Result<()> {
                     accepted_seq:s.guard.accepted_sequence(),accepted_frame:s.guard.accepted_frame,
                     accepted_camera:s.guard.accepted_camera,stop_flags:s.guard.stop_flags,
                     command_ms:if s.guard.accepted_sequence()==0{u16::MAX}else{s.guard.command_age(now).min(65535) as u16},
-                    tier:s.plan.tier,loss_permille:ctrl.loss,budget_kbps:ctrl.budget,rtt_ms:ctrl.rtt,
+                    tier:s.active_plan(now).tier,loss_permille:ctrl.loss,budget_kbps:ctrl.budget,rtt_ms:ctrl.rtt,
                     distance_cm:(s.car.clearance()*100.)as u32};
                 s.guard.seen_tick(now);
                 drop(s);
@@ -391,6 +412,7 @@ async fn run(cfg: Config, state: Shared) -> Result<()> {
             s.guard.disconnected();
             s.video = None;
             s.epoch = 0;
+            s.recovery = Default::default();
         }
         warn!(?result, "offline, retrying");
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -418,6 +440,7 @@ async fn main() -> Result<()> {
         guard: Guard::default(),
         plan: network::plan(cfg.bandwidth_kbps.unwrap_or(6000), 0),
         epoch: 0,
+        recovery: Default::default(),
         video: None,
         keys: 0,
         tx_bytes: 0,
@@ -427,7 +450,7 @@ async fn main() -> Result<()> {
     transport::metrics(cfg.metrics,move||{
         let s=data.lock().unwrap();
         format!("rd_tx_bytes_total {}\nrd_frames_total {}\nrd_speed_mps {}\nrd_video_tier {}\nrd_view_age_ms {}\nrd_driving {}\n",
-            s.tx_bytes,s.frames,s.car.speed,s.plan.tier,s.guard.age(s.now()),u8::from(s.guard.lease.is_some()))
+            s.tx_bytes,s.frames,s.car.speed,s.active_plan(s.now()).tier,s.guard.age(s.now()),u8::from(s.guard.lease.is_some()))
     }).await?;
     let a = state.clone();
     let b = state.clone();

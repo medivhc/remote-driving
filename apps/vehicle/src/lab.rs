@@ -35,7 +35,7 @@ impl Sample {
             ms,
             mode: s.guard.mode,
             speed: s.car.speed,
-            tier: s.plan.tier,
+            tier: s.active_plan(ms).tier,
             parity: s.plan.parity,
             budget: s.plan.budget,
             view: s.guard.age(ms),
