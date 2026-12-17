@@ -1,0 +1,17 @@
+# Targeted check outside the 21 pairs. Two consecutive changes of route
+# should lower the budget before a probe. Keep normal capacity throughout.
+synchronized = true
+warm_ms = 3500
+post_ms = 5500
+seeds = [101]
+vehicle = { up_kbps = 6500, down_kbps = 22000, rtt_ms = 40, jitter_ms = 2, loss_percent = 0.0, grant_ms = 3 }
+console = { up_kbps = 18000, down_kbps = 20000, rtt_ms = 10, jitter_ms = 1, loss_percent = 0.0 }
+
+[[case]]
+id = "refresh"
+title = "两次回传路由变化后的升档"
+goal = "continuous"
+phases = [
+  { ms = 1300, vehicle = { rtt_ms = 96 } },
+  { ms = 4200, vehicle = { rtt_ms = 125 } }
+]
