@@ -1,0 +1,8 @@
+batch,seed,fps,min_tier,drive_pct,reasons,fresh_hd_ms,target_issues
+refresh,101,21.091,2,100.0,,,hd_recovery
+resume,101,21.273,2,100.0,,,hd_recovery
+resume,202,19.818,2,25.836,view,,"continuity,video,hd_recovery"
+resume,303,20.909,2,100.0,,,hd_recovery
+recheck,101,20.727,2,100.0,,610.224,
+recheck,202,21.091,2,100.0,,2904.08,
+recheck,303,21.455,2,100.0,,,hd_recovery
