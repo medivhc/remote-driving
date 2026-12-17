@@ -107,6 +107,14 @@ def pipeline(folder, origin, left, right, end):
     return out
 
 
+def hd_recovery_ms(frames, car_origin, console_origin, recovery, end):
+    """First new primary HD picture actually presented inside the recovery window."""
+    return next(((console_origin+f["us"]-recovery)/1000 for f in frames
+                 if f["camera"] == 0 and f["height"] >= 720
+                 and car_origin + f["capture_ms"]*1000 >= recovery
+                 and recovery <= console_origin+f["us"] < end), None)
+
+
 def audit(folder):
     row, _, _, meta = analyze(folder)
     origin, car = trace(folder / "vehicle.csv")
@@ -133,6 +141,9 @@ def audit(folder):
         issues.append("echo")
     if row["case"] == "reconnect" and fps is None:
         issues.append("recovery_window")
+    if row["case"] == "refresh" and hd_recovery_ms(
+            frames, origin, console_origin, recovery, end) is None:
+        issues.append("hd_recovery")
     metrics = dict(case=row["case"], seed=row["seed"], reasons=reasons, post_fps_2s=fps,
                    max_lock_us=max(s["lock_us"] for s in car),
                    max_step_us=max(s["step_us"] for s in car),

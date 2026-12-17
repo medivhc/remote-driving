@@ -8,7 +8,7 @@ from pathlib import Path
 
 from lab import ROOT, proxy_config, schedule, select
 from lab_report import evaluate, fmt, gaps, network, quantile, unsafe_sample
-from lab_audit import parity_bytes, targets, pipeline, review
+from lab_audit import hd_recovery_ms, parity_bytes, targets, pipeline, review
 
 
 class Matrix(unittest.TestCase):
@@ -146,6 +146,15 @@ class Statistics(unittest.TestCase):
 
 
 class Acceptance(unittest.TestCase):
+    def test_hd_recovery_requires_fresh_primary_presented_inside_window(self):
+        hd = dict(camera=0, height=720, capture_ms=10, us=11000)
+        invalid = [hd | dict(camera=1), hd | dict(capture_ms=9),
+                   hd | dict(height=480), hd | dict(us=18000)]
+        def measure(frames):
+            return hd_recovery_ms(frames, 1000, 2000, 11000, 20000)
+        self.assertIsNone(measure(invalid))
+        self.assertEqual(measure([*invalid[:3], hd]), 2.0)
+
     def test_unrounded_per_run_gates(self):
         row = dict(case="cap3", issues="", drive_pct=100, fps=18, freeze_pct=1,
                    min_height=480, brake_ms=None)
