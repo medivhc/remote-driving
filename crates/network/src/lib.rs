@@ -155,6 +155,7 @@ pub struct Controller {
     pub loss: u16,
     pub rtt: u16,
     stable: u8,
+    deferred_at: Option<u64>,
     last_cut: u64,
     delay_count: u8,
     floor: DelayFloor,
@@ -170,6 +171,7 @@ impl Controller {
             loss: 0,
             rtt: 0,
             stable: 0,
+            deferred_at: None,
             last_cut: 0,
             delay_count: 0,
             floor: Default::default(),
@@ -294,6 +296,7 @@ impl Controller {
             "stable_path"
         };
         if congested {
+            self.deferred_at = None;
             self.stable = 0;
             if self.last_cut == 0 || now.saturating_sub(self.last_cut) >= 380 {
                 self.budget = (self.budget * 7 / 10).max(200);
@@ -338,13 +341,33 @@ impl Controller {
                 let next = (self.budget * 11 / 10).min(self.limit);
                 self.stable = 0;
                 if mobile && !refresh_fits(self.budget, next, self.rtt.max(path_rtt)) {
+                    self.deferred_at = Some(now);
                     reason = "refresh_headroom";
                 } else {
+                    self.deferred_at = None;
                     self.budget = next;
                     reason = "probe";
                 }
             }
+        } else if mobile
+            && self
+                .deferred_at
+                .is_some_and(|t| now.saturating_sub(t) <= 10_000)
+            && self.delay_count == 1
+            && transit > 44
+            && queue <= 18
+            && control_rise <= 22
+            && loss == 0
+            && !late
+            && !busy
+        {
+            // At 20 fps an IDR can dominate the p80 of a four-frame report.
+            // After deferring an HD probe, skip isolated frame-only spikes.
+            // Still require ten clean reports and run refresh_fits again.
+            // A second delayed report enters the congestion branch above.
+            reason = "refresh_wait";
         } else {
+            self.deferred_at = None;
             self.stable = 0;
         }
         reason
@@ -387,6 +410,66 @@ mod tests {
         }
         assert_eq!(reason, "probe");
         assert_eq!((c.budget, c.current().tier), (3234, 3));
+    }
+    #[test]
+    fn deferred_probe_survives_periodic_frame_delay_but_not_congestion() {
+        let mut c = Controller::new(6000);
+        c.budget = 2940;
+        let mut r = Feedback {
+            rtt_ms: 140,
+            ..Default::default()
+        };
+        for i in 1..=10 {
+            c.update(i * 200, r, Hop::default(), 1050, true);
+        }
+        assert_eq!(c.deferred_at, Some(2000));
+        r.rtt_ms = 58;
+        let up = Hop {
+            rtt_ms: 58,
+            ..Default::default()
+        };
+        for i in 1..=11 {
+            r.queue_ms = if i % 5 == 0 { 65 } else { 8 };
+            let decision = c.update(2000 + i * 200, r, up, 1050, true);
+            if i % 5 == 0 {
+                assert_eq!(decision, "refresh_wait");
+            }
+            assert_eq!(c.budget, 2940);
+        }
+        assert_eq!(c.update(4400, r, up, 1050, true), "probe");
+        assert_eq!((c.budget, c.deferred_at), (3234, None));
+        c.budget = 2940;
+        c.deferred_at = Some(4500);
+        r.queue_ms = 65;
+        assert_eq!(c.update(4600, r, up, 1050, true), "refresh_wait");
+        assert_eq!(c.update(4800, r, up, 1050, true), "delay");
+        assert_eq!((c.budget, c.deferred_at), (2058, None));
+    }
+    #[test]
+    fn frame_delay_skip_requires_a_recent_deferral_and_clean_paths() {
+        let r = Feedback {
+            rtt_ms: 58,
+            queue_ms: 68,
+            ..Default::default()
+        };
+        for (deferred_at, queue_ms) in [(None, 0), (Some(10), 0), (Some(11000), 28)] {
+            let mut c = Controller::new(6000);
+            c.budget = 2940;
+            c.deferred_at = deferred_at;
+            c.stable = 9;
+            c.update(
+                12000,
+                r,
+                Hop {
+                    rtt_ms: 58,
+                    queue_ms,
+                    ..Default::default()
+                },
+                1050,
+                true,
+            );
+            assert_eq!((c.stable, c.deferred_at), (0, None));
+        }
     }
     #[test]
     fn refresh_guard_only_gates_mobile_hd_transitions() {
