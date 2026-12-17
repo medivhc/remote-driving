@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>移动网络实测 · 三端视频</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.6 system-ui,"Noto Sans CJK SC",sans-serif;color:#122f3e;background:#f0f4f5;font-variant-numeric:tabular-nums}main,header>div{max-width:1136px;margin:auto;padding:24px}header{background:#102e3f;color:white}header small{color:#76e3c9;letter-spacing:.18em}h1,h2,p{margin:0}h1{font-size:28px;margin:5px 0}header p{color:#cadde5}section{padding:20px 24px;background:white;border:1px solid #d3dfe3;border-radius:12px;margin-bottom:20px}.row{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}h2{font-size:19px}select,button{background:white;color:inherit;font:inherit;cursor:pointer;border:1px solid #9eb3bf;padding:5px 10px;border-radius:6px;max-width:100%}button{border:none;background:none;padding:0;color:#006f65;font-weight:600;text-align:left}select:focus,button:focus-visible{outline:3px solid #00a08e}small,.note,.legend{color:#536d7c;font-size:13px}.note{margin:6px 0}.legend{display:flex;gap:18px}.legend span:before{display:inline-block;content:"";width:20px;height:3px;vertical-align:middle;margin-right:5px;background:var(--color)}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap;margin:10px 0}th,td{text-align:right;border-bottom:1px solid #e1e9ee;padding:8px 10px}th{background:#eaf0f3;font-weight:500;color:#446273}th:first-child,td:first-child{text-align:left}tr.active{background:#e1f6ee}td:first-child{font-weight:600}.after{color:#007663}.before{color:#9b4708}svg{width:100%;min-width:650px;display:block}svg text{font:13px system-ui,sans-serif;fill:#466474}.focus{margin:10px 0 0;padding:9px 12px;background:#f0f5f8;font-size:14px}.warn{color:#a24017}input{width:100%;accent-color:#007663}footer{color:#536d7c;font-size:13px}@media(max-width:680px){main,header>div{padding:14px}section{padding:13px}h1{font-size:22px}td,th{padding:7px;font-size:13px}select{font-size:14px}}
+</style>
+<header><div><small>远程驾驶　 /　 双跳链路测试</small>
+<h1>移动网络下的画面与控制</h1><p id="summary"></p></div></header>
+<main>
+<section><div class="row"><h2>同一轨迹下的前后对照</h2><div class="row">
+<select id="scenario" aria-label="场景"></select><select id="seed" aria-label="种子"></select></div></div>
+<p id="goal" class="note"></p>
+<div class="scroll"><table><thead><tr><th>版本</th><th>前视 FPS</th><th>P95 时延</th><th>最长间隔</th><th>驾驶占比</th><th>首次制动</th><th>恢复首帧</th><th>检查</th></tr></thead><tbody id="detail"></tbody></table></div>
+<div class="row"><div class="legend"><span style="--color:#2b6caf">车云上行</span><span style="--color:#9460b3">云控下行</span></div>
+<div class="legend"><span style="--color:#c16925">调整前</span><span style="--color:#008571">调整后</span></div></div>
+<div class="scroll"><svg id="chart" viewBox="0 0 1030 338" aria-label="两跳可用容量、发送预算和确认画面年龄" role="img"></svg></div>
+<input id="cursor" aria-label="移动时间游标" type="range" min="0" value="0" step="1">
+<div class="focus" id="focus"></div>
+<p class="note">移动滑块查看故障注入后的各个时刻。可用容量已扣除背景占用，重试也消耗容量。每 100 ms 取最后一次发送预算和驾驶时最大的确认画面年龄。未驾驶时年龄曲线留空。</p>
+</section>
+<section><h2>全部场景</h2><p class="note">选择场景名查看单次轨迹。各行按调整前 → 调整后排列，最长间隔取各轮最大值。</p>
+<div class="scroll"><table><thead><tr><th>场景</th><th>种子数</th><th>平均 FPS</th><th>最长间隔 ms</th><th>平均驾驶占比</th><th>制动轮数</th><th>未达标</th></tr></thead><tbody id="all"></tbody></table></div></section>
+<footer>Linux 单机 · 合成路况 · QUIC / H.264 · SDL2 离屏。制动相对注入开始计时，恢复首帧相对注入结束计时。驾驶占比包含限速驾驶。压力观察允许停车，制动后必须停稳且不能自行接管。</footer>
+</main>
+<script type="application/json" id="data">__RADIO__</script>
+<script>
+"use strict";
+const el=id=>document.getElementById(id);
+const {cases,plots}=JSON.parse(el("data").textContent);
+const group=id=>plots.filter(p=>p.row.case===id);
+const fmt=(v,n=1)=>v==null?'—':v.toFixed(n);
+const ms=v=>v==null?'—':fmt(v)+' ms';
+const put=(tr,v)=>{const td=tr.insertCell();td.textContent=v;return td};
+const count=prefix=>cases.reduce((s,c)=>s+c[prefix+"_misses"],0);
+el("summary").textContent=cases.length+" 个场景　·　"+plots.length+" 组配对　·　未达标轮次 "+count("before")+" → "+count("after");
+for(const c of cases){
+ const name=group(c.case)[0].title;
+ el("scenario").add(new Option(name,c.case));
+ const tr=el("all").insertRow(),b=document.createElement("button");
+ b.textContent=name;tr.dataset.key=c.case;put(tr,"").appendChild(b);
+ b.onclick=()=>{choose(c.case);window.scrollTo(0,0)};
+ put(tr,c.runs);
+ for(const [key,digits,unit] of [["fps",2,""],["worst_gap_ms",0,""],["drive_pct",1,"%"],["stops",0,""],["misses",0,""]]){
+   const val=p=>fmt(c[p+"_"+key],digits)+unit;
+   const td=put(tr,val("before")+" → "+val("after"));
+   if(key==="misses"&&c.after_misses)td.className="warn";
+ }
+}
+function choose(id){
+ el("scenario").value=id;
+ el("seed").replaceChildren(...group(id).map(p=>new Option("种子 "+p.row.seed,p.row.seed)));
+ for(const tr of el("all").rows)tr.classList.toggle("active",id===tr.dataset.key);
+ draw()
+}
+function draw(){
+ const p=group(el("scenario").value).find(p=>String(p.row.seed)===el("seed").value),r=p.row;
+ el("goal").textContent=({continuous:"连续驾驶或限速驾驶，至少 18 FPS，停帧不超过 1%。",brake:"断网后 300 ms 内开始制动，恢复后 2 秒内出图。",observe:"压力观察。单独记录制动和连续性，允许进入停车监看。",baseline:"基线要求 720p、28 FPS、P95 不超过 180 ms，各辅路至少 7.5 FPS。"}[r.goal]);
+ el("detail").replaceChildren();
+ for(const arm of ["before","after"]){
+  const tr=el("detail").insertRow(),v=k=>r[arm+"_"+k];
+  put(tr,arm==="before"?"调整前":"调整后").className=arm;
+  for(const val of [fmt(v("fps"),2),ms(v("p95_ms")),ms(v("gap_ms")),fmt(v("drive_pct"))+"%",ms(v("brake_ms")),ms(v("fresh_ms"))])put(tr,val);
+  const issues=v("target_issues");const td=put(tr,issues?"未达标":"通过");
+  if(issues){td.className="warn";td.title=issues}
+ }
+ const x=t=>145+860*t/p.duration;
+ let svg="";
+ const rates=p.capacities,rateMax=Math.max(...rates.flatMap(q=>q.slice(1)),1000);
+ const values=(k,i)=>p[k].map((s,j)=>[j*100,s[i]]);
+ for(const [i,label,max] of [[0,"剩余容量",rateMax],[1,"视频预算",6000],[2,"画面年龄",350]]){
+   const y=i*103+92;
+   svg+='<rect x="145" y="'+(y-78)+'" width="860" height="78" fill="#f2f6f8"/><text x="0" y="'+(y-44)+'">'+label+'</text><text x="0" y="'+(y-20)+'">0 – '+(i===2?"350 ms":fmt(max/1000)+" Mbps")+'</text>';
+   for(const [data,color] of i===0?[[rates.map(s=>[s[0],s[1]]),"#2b6caf"],[rates.map(s=>[s[0],s[2]]),"#9460b3"]]:[[values("before",i-1),"#c16925"],[values("after",i-1),"#008571"]]){
+     let d="",gap=true;
+     data.forEach(([t,v],j)=>{
+        if(v==null){gap=true;return}
+        d+=(gap?"M"+x(t)+" ":"V")+(y-78*v/max)+"H"+x(data[j+1]?.[0]??p.duration);gap=false
+     });
+     svg+='<path d="'+d+'" fill="none" stroke="'+color+'" stroke-width="2.4" stroke-linejoin="round"/>'
+   }
+ }
+ for(let i=0;i<=5;i++)svg+='<text x="'+x(i*p.duration/5)+'" y="327" text-anchor="middle">'+fmt(i*p.duration/5000,2)+' s</text>';
+ el("chart").innerHTML=svg+'<path id="marker" stroke="#1b3b52" stroke-width="1.3" stroke-dasharray="4 3"/>';
+ const slider=el("cursor");slider.max=p.before.length-1;slider.value=Math.floor(p.before.length/3);
+ slider.oninput=()=>{
+  const j=+slider.value,t=100*j,a=p.before[j],b=p.after[j],s=rates.filter(s=>s[0]<=t).at(-1);
+  el("marker").setAttribute("d","M"+x(t)+" 10 V305");
+  el("focus").textContent=fmt(t/1000)+" s　两跳容量 "+fmt(s[1]/1000,2)+" / "+fmt(s[2]/1000,2)+" Mbps　 预算 "+a[0]+" → "+b[0]+" kbps　 画面年龄 "+ms(a[1])+" → "+ms(b[1])
+ };
+ slider.oninput();
+}
+el("scenario").onchange=e=>choose(e.target.value);
+el("seed").onchange=draw;
+choose(cases[0].case);
+</script></html>

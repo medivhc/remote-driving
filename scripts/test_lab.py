@@ -1,5 +1,5 @@
 """Run with python3 -B scripts/test_lab.py. No networking or media build needed."""
-from compare_mobile import paired
+from compare_mobile import paired, page, capacities
 import radio
 import tempfile
 import tomllib
@@ -55,6 +55,13 @@ class Mobility(unittest.TestCase):
             out = tomllib.loads(proxy_config(route, "a", "b", 5, 99999))
             self.assertEqual(out["origin_us"], 99999)
             self.assertEqual(out["stages"], route)
+
+    def test_route_plot_discounts_cross_traffic_and_cuts(self):
+        route = dict(warm_ms=100, routes={
+            "vehicle": [{},dict(at_ms=100, up_kbps=5000, up_cross_kbps=1000),{}],
+            "console": [{},dict(at_ms=100, down_kbps=500, down_blackout=True),{}]})
+        self.assertEqual(capacities(route),[[0,4000,0]])
+        self.assertNotIn("</script><script>bad", page([],["</script><script>bad"]))
 
     def test_pairing_checks_the_other_hop_and_seed(self):
         meta = dict(case={}, seed=77, link="vehicle", warm_ms=2000, post_ms=2000,

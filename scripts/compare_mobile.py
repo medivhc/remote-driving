@@ -6,7 +6,7 @@ from pathlib import Path
 from statistics import mean
 
 from lab_audit import audit, jobs
-from lab_report import require, write_csv
+from lab_report import DRIVE, require, trace, write_csv
 
 
 def paired(a, b):
@@ -16,10 +16,42 @@ def paired(a, b):
     require(a.get("events") and b.get("events"), "both runs need --events")
 
 
+def samples(path, meta):
+    # One point per 100 ms: latest budget, maximum driving view age.
+    origin, car = trace(path/"vehicle.csv")
+    window = meta["stages"][-1]["at_ms"]-meta["warm_ms"]
+    bins = [[None,None] for _ in range((window+99)//100)]
+    for r in car:
+        t = (origin-meta["origin_us"])//1000+r["ms"]-meta["warm_ms"]
+        if 0 <= t < window:
+            point = bins[t//100]
+            point[0] = r["budget_kbps"]
+            if r["mode"] in DRIVE:
+                point[1] = max(point[1] or 0,r["view_ms"])
+    return bins
+
+
+def capacities(meta):
+    def rate(s, key):
+        if s.get("blackout") or s.get(key+"_blackout"):
+            return 0
+        return s[key+"_kbps"] - s.get(key+"_cross_kbps", 0)
+    return [[v["at_ms"]-meta["warm_ms"], rate(v,"up"), rate(c,"down")]
+            for v,c in zip(meta["routes"]["vehicle"][1:-1],
+                           meta["routes"]["console"][1:-1], strict=True)]
+
+
+def page(summary, plots):
+    template = Path(__file__).with_name("mobile.html").read_text()
+    data = json.dumps(dict(cases=summary, plots=plots), ensure_ascii=False,
+                      allow_nan=False, separators=(",", ":"))
+    return template.replace("__RADIO__",data.replace("<", r"\u003c"))
+
+
 def compare(before, after, dest):
     old, new = dict(jobs(before, False)), dict(jobs(after, False))
     require(old.keys() == new.keys(), "missing paired runs")
-    rows, groups = [], {}
+    rows, groups, plots = [], {}, []
     metrics = ("fps", "p95_ms", "gap_ms", "freeze_pct", "drive_pct", "min_tier",
                "max_view_ms", "brake_ms", "fresh_ms", "reasons", "target_issues")
     for name in old:
@@ -36,6 +68,8 @@ def compare(before, after, dest):
                 for key in ("overflow", "loss", "blocked", "retries", "peak_ms"):
                     column = direction+"_"+key
                     row[prefix+"_"+column] = r[column]
+        plots.append(dict(row=row, title=a["case"]["title"], duration=a["stages"][-1]["at_ms"]-a["warm_ms"],
+                          capacities=capacities(a), before=samples(old[name],a), after=samples(new[name],b)))
         rows.append(row)
         groups.setdefault(case, []).append(row)
     summary = []
@@ -53,6 +87,7 @@ def compare(before, after, dest):
     dest.mkdir(parents=True, exist_ok=True)
     write_csv(dest/"pairs.csv", rows)
     write_csv(dest/"comparison.csv", summary)
+    (dest/"index.html").write_text(page(summary, plots))
     for row in rows:
         for arm in ("before", "after"):
             if issues := row[arm+"_target_issues"]:
