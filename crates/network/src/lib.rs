@@ -136,6 +136,19 @@ impl DelayFloor {
     }
 }
 
+/// At the first 480p -> 720p probe the pacer has less than 3.3 Mbps.
+/// Budget a 40 kB charged refresh (including parity and packet headers),
+/// one 20 fps capture period, encode/display scheduling and a command tick.
+/// This is a probe heuristic only. It never changes the vehicle watchdog.
+fn refresh_fits(current: u32, next: u32, rtt_ms: u16) -> bool {
+    if plan(current, 0).main.height != 480 || plan(next, 0).main.height != 720 {
+        return true;
+    }
+    let serialization_ms = (40_000_u64 * 8).div_ceil(u64::from(next - 100));
+    let overhead_ms = 50 + 80 + protocol::TICK_MS;
+    serialization_ms + overhead_ms + u64::from(rtt_ms) < protocol::FRAME_MAX_MS
+}
+
 pub struct Controller {
     limit: u32,
     pub budget: u32,
@@ -322,9 +335,14 @@ impl Controller {
         } else if loss <= 20 && self.delay_count == 0 {
             self.stable += 1;
             if self.stable >= 10 {
-                self.budget = (self.budget * 11 / 10).min(self.limit);
+                let next = (self.budget * 11 / 10).min(self.limit);
                 self.stable = 0;
-                reason = "probe";
+                if mobile && !refresh_fits(self.budget, next, self.rtt.max(path_rtt)) {
+                    reason = "refresh_headroom";
+                } else {
+                    self.budget = next;
+                    reason = "probe";
+                }
             }
         } else {
             self.stable = 0;
@@ -347,6 +365,51 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn defer_hd_refresh_until_the_path_recovers() {
+        // metro-1709: a 2940 -> 3234 probe forced an extra IDR. Frame 143
+        // was still the last confirmed one 354 ms after capture.
+        let mut c = Controller::new(6000);
+        c.budget = 2940;
+        let mut report = Feedback {
+            rtt_ms: 137,
+            ..Default::default()
+        };
+        let mut reason = "";
+        for i in 1..=10 {
+            reason = c.update(i * 200, report, Hop::default(), 1200, true);
+        }
+        assert_eq!(reason, "refresh_headroom");
+        assert_eq!((c.budget, c.current().tier), (2940, 2));
+        report.rtt_ms = 65;
+        for i in 11..=20 {
+            reason = c.update(i * 200, report, Hop::default(), 1200, true);
+        }
+        assert_eq!(reason, "probe");
+        assert_eq!((c.budget, c.current().tier), (3234, 3));
+    }
+    #[test]
+    fn refresh_guard_only_gates_mobile_hd_transitions() {
+        assert!(refresh_fits(2500, 2750, 137));
+        assert!(refresh_fits(4900, 5390, 137));
+        assert!(!refresh_fits(2940, 3234, 97));
+        assert!(refresh_fits(2940, 3234, 96));
+        let mut c = Controller::new(6000).with_mobile(false);
+        c.budget = 2940;
+        for i in 1..=10 {
+            c.update(
+                i * 200,
+                Feedback {
+                    rtt_ms: 137,
+                    ..Default::default()
+                },
+                Hop::default(),
+                1200,
+                true,
+            );
+        }
+        assert_eq!(c.budget, 3234);
+    }
     #[test]
     fn a_source_limited_gap_does_not_replace_the_capacity_estimate() {
         // The trees-3907 observation had no overflow on either proxy.
