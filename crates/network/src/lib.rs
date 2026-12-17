@@ -244,8 +244,18 @@ impl Controller {
         } else {
             0
         };
-        let overflow =
-            loss > 50 && (!two_hops || busy || queue > 20 || report.queue_ms > 25 || late);
+        // A light encoder may offer far less than the budget, especially
+        // just after a tier cut. A serial gap alone does not measure capacity.
+        let rx = report.received_kbps;
+        let demand = sent_kbps >= self.budget / 2 || sent_kbps > rx.saturating_add(rx / 4);
+        let capacity_sample = !mobile || busy || late || demand;
+        let overflow = loss > 50
+            && (!two_hops
+                || busy
+                || late
+                || (capacity_sample && (queue > 20 || transit > 25))
+                || queue > 40
+                || transit > 44);
         // A growing transport queue corroborated by high frame transit can
         // exhaust a short access queue within one reporting interval.
         // CPU stalls can inflate the local video RTT and the frame sample at
@@ -289,10 +299,15 @@ impl Controller {
                 } else {
                     "delay"
                 };
-                let rx = report.received_kbps;
                 // Only use throughput as a capacity bound with unsatisfied demand.
                 // A full queue or a simultaneous loss/delay spike justifies a faster cut.
-                if two_hops && !transient && (overflow || busy) && rx >= 100 && sent_kbps >= rx {
+                if two_hops
+                    && capacity_sample
+                    && !transient
+                    && (overflow || busy)
+                    && rx >= 100
+                    && sent_kbps >= rx
+                {
                     let safe = rx.saturating_mul(95) / 100;
                     self.budget = self.budget.min(safe.max(500));
                 }
@@ -332,6 +347,38 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_source_limited_gap_does_not_replace_the_capacity_estimate() {
+        // The trees-3907 observation had no overflow on either proxy.
+        let mut c = Controller::new(6000);
+        c.budget = 2940;
+        let r = Feedback {
+            rtt_ms: 81,
+            received_kbps: 580,
+            queue_ms: 18,
+            loss_permille: 52,
+            ..Default::default()
+        };
+        let up = Hop {
+            rtt_ms: 73,
+            queue_ms: 32,
+            ..Default::default()
+        };
+        c.update(6906, r, up, 635, true);
+        assert_eq!(c.budget, 2940);
+        // Real sender backlog overrides the source-limited heuristic.
+        c.update(
+            7120,
+            r,
+            Hop {
+                backlog_bytes: 15000,
+                ..up
+            },
+            635,
+            true,
+        );
+        assert_eq!(c.budget, 551);
+    }
     #[test]
     fn consistent_dual_hop_delay_survives_sparse_losses_but_not_backlog() {
         let up = Hop {
