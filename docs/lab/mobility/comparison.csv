@@ -1,0 +1,8 @@
+case,runs,goal,before_fps,before_drive_pct,before_freeze_pct,before_worst_p95_ms,before_worst_gap_ms,before_worst_fresh_ms,before_worst_brake_ms,before_stops,before_misses,after_fps,after_drive_pct,after_freeze_pct,after_worst_p95_ms,after_worst_gap_ms,after_worst_fresh_ms,after_worst_brake_ms,after_stops,after_misses
+metro,3,continuous,16.821,60.301,0.0,119.995,144.625,119.269,3947.151,2,2,24.615,100.0,0.0,127.074,144.63,88.19,,0,0
+trees,3,continuous,24.278,100.0,0.0,117.243,126.59,86.239,,0,0,22.056,100.0,0.0,106.915,150.727,87.521,,0,0
+rush,3,observe,19.5,79.125,2.183,160.539,642.917,98.722,2255.792,1,0,21.611,100.0,0.0,155.629,177.111,83.109,,0,0
+commute,3,observe,21.744,79.491,0.034,142.226,256.65,167.593,2516.008,1,0,20.308,86.449,0.0,110.82,224.15,133.85,3875.257,1,0
+switch,3,observe,14.113,29.449,2.23,139.043,497.229,156.672,1644.815,3,0,16.899,50.293,0.0,135.933,228.125,100.606,3843.648,3,0
+tunnel,3,brake,0.714,16.787,81.554,58.666,1396.985,249.123,244.663,3,0,0.238,16.909,82.213,71.126,1400.0,305.252,249.071,3,0
+reference,3,baseline,28.256,100.0,0.0,74.28,98.118,103.267,,0,0,26.821,100.0,0.0,112.518,220.001,136.405,,0,1
